@@ -252,4 +252,186 @@ def _read_proto(r):
         p.locvars.append((vname, startpc, endpc))
 
     nun = r.i32()
-    p.up
+    p.upvalue_names = [_read_string(r) for _ in range(nun)]
+    return p
+
+
+def _write_proto(w, p):
+    _write_string(w, p.source)
+    w.i32(p.linedefined)
+    w.i32(p.lastlinedefined)
+    w.u8(p.numparams)
+    w.u8(p.is_vararg)
+    w.u8(p.maxstacksize)
+
+    w.i32(len(p.code))
+    for inst in p.code:
+        w.u32(inst)
+
+    w.i32(len(p.constants))
+    for c in p.constants:
+        w.u8(c.tag)
+        if c.tag == 0:
+            pass
+        elif c.tag == 1:
+            w.u8(1 if c.value else 0)
+        elif c.tag == 3:
+            w.lua_num(c.value)
+        elif c.tag == 19:
+            w.lua_int(c.value)
+        elif c.tag in (4, 20):
+            _write_string(w, c.value)
+        else:
+            raise ValueError(f'bad tag {c.tag}')
+
+    w.i32(len(p.upvalues))
+    for instack, idx in p.upvalues:
+        w.u8(instack)
+        w.u8(idx)
+
+    w.i32(len(p.protos))
+    for sp in p.protos:
+        _write_proto(w, sp)
+
+    w.i32(len(p.lineinfo))
+    for li in p.lineinfo:
+        w.i32(li)
+
+    w.i32(len(p.locvars))
+    for vname, spc, epc in p.locvars:
+        _write_string(w, vname)
+        w.i32(spc)
+        w.i32(epc)
+
+    w.i32(len(p.upvalue_names))
+    for un in p.upvalue_names:
+        _write_string(w, un)
+
+
+def parse(data: bytes) -> Chunk:
+    if len(data) < 34 or data[:4] != b'\x1bLua':
+        raise ValueError('not Lua bytecode')
+    if data[4] != 0x53:
+        raise ValueError(f'unsupported Lua version {data[4]:#x} (need 0x53)')
+    r = _Reader(data)
+    r.read(4)
+    ch = Chunk()
+    ch.version = r.u8()
+    ch.format = r.u8()
+    ch.luac_data = r.read(6)
+    ch.int_size = r.u8()
+    ch.size_t_size = r.u8()
+    ch.inst_size = r.u8()
+    ch.lua_int_size = r.u8()
+    ch.lua_num_size = r.u8()
+    r.size_t_size = ch.size_t_size
+    r.int_size = ch.int_size
+    r.lua_int_size = ch.lua_int_size
+    r.lua_num_size = ch.lua_num_size
+    if ch.lua_int_size == 8:
+        ch.luac_int = struct.unpack('<q', r.read(8))[0]
+    else:
+        ch.luac_int = struct.unpack('<i', r.read(4))[0]
+    if ch.lua_num_size == 8:
+        ch.luac_num = struct.unpack('<d', r.read(8))[0]
+    else:
+        ch.luac_num = struct.unpack('<f', r.read(4))[0]
+    ch.sizeupvalues = r.u8()
+    ch.main = _read_proto(r)
+    return ch
+
+
+def dump(ch: Chunk) -> bytes:
+    w = _Writer(ch)
+    w.raw(b'\x1bLua')
+    w.u8(ch.version)
+    w.u8(ch.format)
+    w.raw(ch.luac_data)
+    w.u8(ch.int_size)
+    w.u8(ch.size_t_size)
+    w.u8(ch.inst_size)
+    w.u8(ch.lua_int_size)
+    w.u8(ch.lua_num_size)
+    if ch.lua_int_size == 8:
+        w.raw(struct.pack('<q', ch.luac_int))
+    else:
+        w.raw(struct.pack('<i', ch.luac_int))
+    if ch.lua_num_size == 8:
+        w.raw(struct.pack('<d', ch.luac_num))
+    else:
+        w.raw(struct.pack('<f', ch.luac_num))
+    w.u8(ch.sizeupvalues)
+    _write_proto(w, ch.main)
+    return bytes(w.buf)
+
+
+def flatten_protos(main: Proto):
+    out = []
+
+    def rec(p):
+        idx = len(out)
+        out.append(p)
+        for sp in p.protos:
+            rec(sp)
+
+    rec(main)
+    return out
+
+
+def proto_strings(p: Proto):
+    out = []
+    for c in p.constants:
+        if c.tag in (4, 20):
+            s = c.as_str()
+            if s:
+                out.append(s)
+    for vname, _, _ in p.locvars:
+        if vname:
+            b = vname[:-1] if vname.endswith(b'\x00') else vname
+            try:
+                out.append(b.decode('utf-8', errors='replace'))
+            except Exception:
+                pass
+    for un in p.upvalue_names:
+        if un:
+            b = un[:-1] if un.endswith(b'\x00') else un
+            try:
+                out.append(b.decode('utf-8', errors='replace'))
+            except Exception:
+                pass
+    return out
+
+
+def disassemble_all(ch: Chunk) -> str:
+    protos = flatten_protos(ch.main)
+    out = []
+    for pid, p in enumerate(protos):
+        out.append(f"=== Proto #{pid} lines {p.linedefined}..{p.lastlinedefined} params={p.numparams} vararg={p.is_vararg} stack={p.maxstacksize} ===")
+        if p.constants:
+            out.append("constants:")
+            for ki, c in enumerate(p.constants):
+                val = c.as_str()
+                if c.tag in (4, 20):
+                    out.append(f"  K[{ki}] STR {val!r}")
+                else:
+                    out.append(f"  K[{ki}] tag={c.tag} {val!r}")
+        if p.protos:
+            out.append(f"subprotos: {len(p.protos)}")
+        out.append("code:")
+        for pc, inst in enumerate(p.code):
+            op, A, B, C, Bx, sBx = decode(inst)
+            name = OPNAMES[op] if op < len(OPNAMES) else f'OP{op}'
+            if op in (OP_JMP, OP_FORLOOP, OP_FORPREP, OP_TFORLOOP):
+                target = pc + 1 + sBx
+                out.append(f"  {pc:04d} {name:10s} A={A} sBx={sBx} -> {target}")
+            elif op in (OP_EQ, OP_LT, OP_LE, OP_TEST, OP_TESTSET):
+                bstr = f"K[{B-256}]" if B >= 256 and B - 256 < len(p.constants) else f"R{B}"
+                cstr = f"K[{C-256}]" if C >= 256 and C - 256 < len(p.constants) else f"R{C}"
+                out.append(f"  {pc:04d} {name:10s} A={A} B={bstr} C={cstr}")
+            elif op == OP_LOADK:
+                kval = p.constants[Bx].as_str() if 0 <= Bx < len(p.constants) else None
+                out.append(f"  {pc:04d} {name:10s} A={A} K[{Bx}]={kval!r}")
+            else:
+                out.append(f"  {pc:04d} {name:10s} A={A} B={B} C={C}")
+        out.append("")
+    return '\n'.join(out)
