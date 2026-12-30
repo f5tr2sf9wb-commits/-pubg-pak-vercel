@@ -1,4 +1,4 @@
 flask==3.0.3
 pycryptodome==3.20.0
 zstandard==0.22.0
-gmalg==0.4.0
+gmalg==gmalg==1.0.6
