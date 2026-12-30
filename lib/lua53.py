@@ -91,28 +91,29 @@ class Chunk:
         self.version = 0x53
         self.format = 0
         self.luac_data = b'\x19\x93\r\n\x1a\n'
-        self.int_size = 4
-        self.size_t_size = 8
         self.inst_size = 4
         self.lua_int_size = 8
         self.lua_num_size = 8
         self.luac_int = 0x5678
         self.luac_num = 370.5
+        self.sizet_size = 8
         self.main = None
+        self._end_pos = 0
 
 
 class _Reader:
-    def __init__(self, data):
+    def __init__(self, data, sizet_size=8):
         self.data = data
         self.pos = 0
-        self.size_t_size = 8
-        self.int_size = 4
+        self.sizet_size = sizet_size
         self.lua_int_size = 8
         self.lua_num_size = 8
 
     def read(self, n):
-        if self.pos + n > len(self.data):
-            raise ValueError('EOF')
+        if n < 0 or self.pos + n > len(self.data):
+            raise ValueError(
+                f'EOF at offset {self.pos} (need {n} bytes, have {len(self.data) - self.pos})'
+            )
         b = self.data[self.pos:self.pos + n]
         self.pos += n
         return b
@@ -120,18 +121,11 @@ class _Reader:
     def u8(self):
         return self.read(1)[0]
 
-    def u32(self):
-        return struct.unpack('<I', self.read(4))[0]
-
     def i32(self):
         return struct.unpack('<i', self.read(4))[0]
 
-    def size_t(self):
-        if self.size_t_size == 8:
-            return struct.unpack('<Q', self.read(8))[0]
-        if self.size_t_size == 4:
-            return struct.unpack('<I', self.read(4))[0]
-        raise ValueError('bad size_t')
+    def u32(self):
+        return struct.unpack('<I', self.read(4))[0]
 
     def lua_int(self):
         if self.lua_int_size == 8:
@@ -142,6 +136,11 @@ class _Reader:
         if self.lua_num_size == 8:
             return struct.unpack('<d', self.read(8))[0]
         return struct.unpack('<f', self.read(4))[0]
+
+    def read_sizet(self):
+        if self.sizet_size == 8:
+            return struct.unpack('<Q', self.read(8))[0]
+        return struct.unpack('<I', self.read(4))[0]
 
 
 class _Writer:
@@ -155,17 +154,11 @@ class _Writer:
     def u8(self, v):
         self.buf.append(v & 0xFF)
 
-    def u32(self, v):
-        self.buf += struct.pack('<I', v & 0xFFFFFFFF)
-
     def i32(self, v):
         self.buf += struct.pack('<i', v)
 
-    def size_t(self, v):
-        if self.chunk.size_t_size == 8:
-            self.buf += struct.pack('<Q', v & 0xFFFFFFFFFFFFFFFF)
-        else:
-            self.buf += struct.pack('<I', v & 0xFFFFFFFF)
+    def u32(self, v):
+        self.buf += struct.pack('<I', v & 0xFFFFFFFF)
 
     def lua_int(self, v):
         if self.chunk.lua_int_size == 8:
@@ -179,12 +172,17 @@ class _Writer:
         else:
             self.buf += struct.pack('<f', v)
 
+    def write_sizet(self, v):
+        if self.chunk.sizet_size == 8:
+            self.buf += struct.pack('<Q', v & 0xFFFFFFFFFFFFFFFF)
+        else:
+            self.buf += struct.pack('<I', v & 0xFFFFFFFF)
+
 
 def _read_string(r):
-    """Lua 5.3: 1-byte size; 0xFF means size_t follows; size includes trailing NUL."""
     b = r.u8()
     if b == 0xFF:
-        size = r.size_t()
+        size = r.read_sizet()
     else:
         size = b
     if size == 0:
@@ -202,7 +200,7 @@ def _write_string(w, s):
         w.u8(size)
     else:
         w.u8(0xFF)
-        w.size_t(size)
+        w.write_sizet(size)
     w.raw(s)
 
 
@@ -216,9 +214,13 @@ def _read_proto(r):
     p.maxstacksize = r.u8()
 
     n = r.i32()
+    if n < 0 or n > 2000000:
+        raise ValueError(f'bad code size {n} at offset {r.pos}')
     p.code = [r.u32() for _ in range(n)]
 
     nk = r.i32()
+    if nk < 0 or nk > 2000000:
+        raise ValueError(f'bad const count {nk} at offset {r.pos}')
     p.constants = []
     for _ in range(nk):
         t = r.u8()
@@ -228,18 +230,17 @@ def _read_proto(r):
             v = r.u8()
             p.constants.append(Constant(1, v != 0))
         elif t == 3:
-            v = r.lua_num()
-            p.constants.append(Constant(3, v))
+            p.constants.append(Constant(3, r.lua_num()))
         elif t == 19:
-            v = r.lua_int()
-            p.constants.append(Constant(19, v))
+            p.constants.append(Constant(19, r.lua_int()))
         elif t in (4, 20):
-            v = _read_string(r)
-            p.constants.append(Constant(t, v))
+            p.constants.append(Constant(t, _read_string(r)))
         else:
-            raise ValueError(f'unknown const tag {t}')
+            raise ValueError(f'unknown const tag {t} at offset {r.pos}')
 
     nu = r.i32()
+    if nu < 0 or nu > 100000:
+        raise ValueError(f'bad upvalue count {nu} at offset {r.pos}')
     p.upvalues = []
     for _ in range(nu):
         instack = r.u8()
@@ -247,12 +248,18 @@ def _read_proto(r):
         p.upvalues.append((instack, idx))
 
     np_ = r.i32()
+    if np_ < 0 or np_ > 100000:
+        raise ValueError(f'bad proto count {np_} at offset {r.pos}')
     p.protos = [_read_proto(r) for _ in range(np_)]
 
     nl = r.i32()
+    if nl < 0 or nl > 2000000:
+        raise ValueError(f'bad lineinfo count {nl} at offset {r.pos}')
     p.lineinfo = r.read(nl) if nl > 0 else b''
 
     nlv = r.i32()
+    if nlv < 0 or nlv > 200000:
+        raise ValueError(f'bad locvar count {nlv} at offset {r.pos}')
     p.locvars = []
     for _ in range(nlv):
         vname = _read_string(r)
@@ -261,6 +268,8 @@ def _read_proto(r):
         p.locvars.append((vname, startpc, endpc))
 
     nun = r.i32()
+    if nun < 0 or nun > 100000:
+        raise ValueError(f'bad upvalue-name count {nun} at offset {r.pos}')
     p.upvalue_names = [_read_string(r) for _ in range(nun)]
     return p
 
@@ -316,36 +325,58 @@ def _write_proto(w, p):
         _write_string(w, un)
 
 
-def parse(data: bytes) -> Chunk:
-    if len(data) < 34 or data[:4] != b'\x1bLua':
+def _parse_with(data, sizet_size):
+    r = _Reader(data, sizet_size=sizet_size)
+    sig = r.read(4)
+    if sig != b'\x1bLua':
         raise ValueError('not Lua bytecode')
-    if data[4] != 0x53:
-        raise ValueError(f'unsupported Lua version {data[4]:#x} (need 0x53)')
-    r = _Reader(data)
-    r.read(4)
+    version = r.u8()
+    if version != 0x53:
+        raise ValueError(f'unsupported Lua version {version:#x} (need 0x53)')
+    fmt = r.u8()
+    luac_data = r.read(6)
+    inst_size = r.u8()
+    lua_int_size = r.u8()
+    lua_num_size = r.u8()
+    r.lua_int_size = lua_int_size
+    r.lua_num_size = lua_num_size
+
     ch = Chunk()
-    ch.version = r.u8()
-    ch.format = r.u8()
-    ch.luac_data = r.read(6)
-    ch.int_size = r.u8()
-    ch.size_t_size = r.u8()
-    ch.inst_size = r.u8()
-    ch.lua_int_size = r.u8()
-    ch.lua_num_size = r.u8()
-    r.size_t_size = ch.size_t_size
-    r.int_size = ch.int_size
-    r.lua_int_size = ch.lua_int_size
-    r.lua_num_size = ch.lua_num_size
-    if ch.lua_int_size == 8:
+    ch.version = version
+    ch.format = fmt
+    ch.luac_data = luac_data
+    ch.inst_size = inst_size
+    ch.lua_int_size = lua_int_size
+    ch.lua_num_size = lua_num_size
+    ch.sizet_size = sizet_size
+
+    if lua_int_size == 8:
         ch.luac_int = struct.unpack('<q', r.read(8))[0]
     else:
         ch.luac_int = struct.unpack('<i', r.read(4))[0]
-    if ch.lua_num_size == 8:
+
+    if lua_num_size == 8:
         ch.luac_num = struct.unpack('<d', r.read(8))[0]
     else:
         ch.luac_num = struct.unpack('<f', r.read(4))[0]
+
     ch.main = _read_proto(r)
+    ch._end_pos = r.pos
     return ch
+
+
+def parse(data: bytes) -> Chunk:
+    if len(data) < 31 or data[:4] != b'\x1bLua':
+        raise ValueError('not Lua bytecode')
+    if data[4] != 0x53:
+        raise ValueError(f'unsupported Lua version {data[4]:#x} (need 0x53)')
+    errs = []
+    for sz in (8, 4):
+        try:
+            return _parse_with(data, sz)
+        except Exception as e:
+            errs.append(f'sizet={sz}: {e}')
+    raise ValueError(' | '.join(errs))
 
 
 def dump(ch: Chunk) -> bytes:
@@ -354,8 +385,6 @@ def dump(ch: Chunk) -> bytes:
     w.u8(ch.version)
     w.u8(ch.format)
     w.raw(ch.luac_data)
-    w.u8(ch.int_size)
-    w.u8(ch.size_t_size)
     w.u8(ch.inst_size)
     w.u8(ch.lua_int_size)
     w.u8(ch.lua_num_size)
@@ -371,7 +400,7 @@ def dump(ch: Chunk) -> bytes:
     return bytes(w.buf)
 
 
-def flatten_protos(main: Proto):
+def flatten_protos(main):
     out = []
 
     def rec(p):
@@ -383,7 +412,7 @@ def flatten_protos(main: Proto):
     return out
 
 
-def proto_strings(p: Proto):
+def proto_strings(p):
     out = []
     for c in p.constants:
         if c.tag in (4, 20):
