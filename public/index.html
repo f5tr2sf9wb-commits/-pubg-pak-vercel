@@ -78,13 +78,12 @@
   <button class="tab" data-tab="set-password">Set Password</button>
 </div>
 
-<!-- STRIP KEY — the one-click flow -->
 <div class="panel" id="panel-strip-key">
   <h2>Strip Key Check — One Click</h2>
   <p class="hint">
-    Upload the original <b>game_patch_4.7.0.21796-5.pak</b>.<br>
+    Upload original <b>game_patch_4.7.0.21796-5.pak</b>.<br>
     Server decompiles every Lua file, removes key checks, recompiles with <code>luac5.3 -s</code>,
-    and repacks with the original compression (ZSTD) + encryption (SIMPLE2).<br>
+    repacks with original compression (ZSTD) + encryption (SIMPLE2).<br>
     Download → rename to original filename → drop into game.
   </p>
   <label>Original PAK file</label>
@@ -99,7 +98,6 @@
   <pre id="sk-output">Ready.</pre>
 </div>
 
-<!-- INFO / LIST -->
 <div class="panel" id="panel-info" style="display:none">
   <h2>Info &amp; File List</h2>
   <label>PAK / OBB file</label>
@@ -115,7 +113,6 @@
   <pre id="info-output">{}</pre>
 </div>
 
-<!-- EXTRACT -->
 <div class="panel" id="panel-extract" style="display:none">
   <h2>Extract Files</h2>
   <label>PAK / OBB file</label>
@@ -130,12 +127,11 @@
   <pre id="extract-output"></pre>
 </div>
 
-<!-- LUA EDITOR -->
 <div class="panel" id="panel-lua-editor" style="display:none">
   <h2>Lua Editor</h2>
   <p class="hint">
-    Upload a <code>.lua</code> file (bytecode or source). Server decompiles bytecode with unluac.
-    Edit the source below, click <b>Compile &amp; Download</b> to get bytecode back.
+    Upload .lua file (bytecode or source). Server decompiles bytecode with unluac.
+    Edit source, click <b>Compile &amp; Download Bytecode</b>.
   </p>
   <label>Lua file</label>
   <div class="file-input">
@@ -147,14 +143,14 @@
   <textarea id="le-source" style="background:#0a0e1a;color:#e0e0f0;border:1px solid #2a3142;border-radius:8px;padding:12px;font-family:monospace;font-size:12px;width:100%;min-height:280px;resize:vertical;"></textarea>
   <div class="buttons">
     <button class="btn btn-primary" type="button" onclick="doCompileLua()">Compile &amp; Download Bytecode</button>
+    <button class="btn btn-secondary" type="button" onclick="doDisasm()">Disassemble</button>
   </div>
   <pre id="le-output"></pre>
 </div>
 
-<!-- INJECT -->
 <div class="panel" id="panel-inject" style="display:none">
   <h2>Inject Files</h2>
-  <p class="hint">Upload target PAK + ZIP of files. Preserves original encryption + compression per entry.</p>
+  <p class="hint">Upload target PAK + ZIP of files. Preserves original encryption + compression.</p>
   <label>Target PAK / OBB</label>
   <div class="file-input">
     <button class="file-btn" type="button" onclick="document.getElementById('inj-file').click()">Choose File</button>
@@ -173,10 +169,9 @@
   <pre id="inj-output"></pre>
 </div>
 
-<!-- SET PASSWORD -->
 <div class="panel" id="panel-set-password" style="display:none">
   <h2>Set Password / Re-Encrypt</h2>
-  <p class="hint">Working recipe for PUBG v14: <b>SIMPLE2 (16)</b> + <b>Keep original (ZSTD)</b>.</p>
+  <p class="hint">PUBG v14 working recipe: <b>SIMPLE2 (16)</b> + <b>Keep original (ZSTD)</b>.</p>
   <label>PAK / OBB file</label>
   <div class="file-input">
     <button class="file-btn" type="button" onclick="document.getElementById('sp-file').click()">Choose File</button>
@@ -236,10 +231,15 @@ async function uploadAndDownload(url, fd, out, filename) {
     a.href = u; a.download = filename;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(u), 1500);
-    const luaTotal = r.headers.get('X-Lua-Total');
-    const luaMod = r.headers.get('X-Lua-Modified');
+    const total = r.headers.get('X-Lua-Total');
+    const mod = r.headers.get('X-Lua-Modified');
+    const errs = r.headers.get('X-Lua-Errors');
     let extra = '';
-    if (luaTotal) extra = ` (${luaMod}/${luaTotal} Lua files modified)`;
+    if (total) extra += ` (${mod}/${total} Lua modified)`;
+    if (errs && errs !== '0') {
+      const first = decodeURIComponent(r.headers.get('X-First-Error') || '');
+      extra += ` | errors: ${errs} | ${first}`;
+    }
     out.textContent = 'Done — ' + filename + ' (' + Math.round(blob.size / 1024) + ' KB)' + extra;
   } catch (e) { out.textContent = 'Network error: ' + e.message; }
 }
@@ -298,6 +298,20 @@ async function loadLua() {
     if (j.error) { out.textContent = 'Error: ' + j.error; return; }
     ta.value = j.source || '';
     out.textContent = j.was_bytecode ? 'Decompiled from bytecode.' : 'Loaded source.';
+  } catch (e) { out.textContent = 'Network error: ' + e.message; }
+}
+
+async function doDisasm() {
+  const f = document.getElementById('le-file').files[0];
+  const out = document.getElementById('le-output');
+  if (!f) { out.textContent = 'Pick a file.'; return; }
+  out.textContent = 'Disassembling...';
+  try {
+    const fd = new FormData(); fd.append('file', f);
+    const r = await fetch('/api/lua/disasm', { method: 'POST', body: fd });
+    const j = await r.json();
+    if (j.error) { out.textContent = 'Error: ' + j.error; return; }
+    out.textContent = j.text || '(empty)';
   } catch (e) { out.textContent = 'Network error: ' + e.message; }
 }
 
