@@ -71,7 +71,6 @@ def _neutralize_proto(p):
     p.upvalue_names = []
     p.locvars = []
     p.lineinfo = b''
-    return True
 
 
 def _block_has_fail(p, start, end):
@@ -122,7 +121,7 @@ def auto_strip_bytecode(bytecode: bytes):
             modified += 1
             details.append(f'Proto #{pid}: neutralized -> return true (score={score}, strong={strong})')
         elif score >= 5 and is_huge:
-            details.append(f'Proto #{pid}: large with key strings, trying inline branch bypass')
+            details.append(f'Proto #{pid}: large with key strings, inline bypass only')
 
     for pid, p in enumerate(protos):
         code = p.code
@@ -161,11 +160,11 @@ def auto_strip_bytecode(bytecode: bytes):
                     if fail_fall and not fail_target:
                         code[i] = encode_ABC(OP_MOVE, 0, 0, 0)
                         modified += 1
-                        details.append(f'Proto #{pid} pc {i}: inline fail fallthrough bypassed (skip -> JMP)')
+                        details.append(f'Proto #{pid} pc {i}: inline fail fallthrough bypassed')
                     elif fail_target and not fail_fall:
                         code[i] = encode_ABC(OP_LOADBOOL, 0, 0, 1)
                         modified += 1
-                        details.append(f'Proto #{pid} pc {i}: inline fail target bypassed (force skip JMP)')
+                        details.append(f'Proto #{pid} pc {i}: inline fail target bypassed')
             i += 1
 
     new_bytes = dump(ch)
