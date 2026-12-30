@@ -1,66 +1,148 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Tencent PAK Tool</title>
 <style>
-* { box-sizing: border-box; margin: 0; padding: 0; }
-body {
-  background: #0a0e1a; color: #f0f0f5;
-  font-family: -apple-system, system-ui, sans-serif;
-  min-height: 100vh; padding: 20px; max-width: 700px; margin: 0 auto;
-}
-h1 { color: #ec4899; font-size: 24px; margin-bottom: 4px; }
-.subtitle { color: #7c7c8a; font-size: 13px; margin-bottom: 24px; }
-.tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
-.tab {
-  background: #1a1f2e; color: #a0a0b0; border: 1px solid #2a3142;
-  padding: 10px 16px; border-radius: 8px; cursor: pointer;
-  font-size: 13px; font-weight: 500; display: inline-flex;
-  align-items: center; gap: 6px;
-}
-.tab:hover { border-color: #ec4899; }
-.tab.active { background: #ec4899; color: white; border-color: #ec4899; }
-.badge { font-size: 10px; padding: 2px 6px; border-radius: 4px; font-weight: 700; }
-.badge-new { background: #ec4899; color: white; }
-.tab.active .badge-new { background: #fff; color: #ec4899; }
-.panel { background: #131820; border: 1px solid #2a3142; border-radius: 12px; padding: 20px; }
-h2 { font-size: 16px; margin-bottom: 14px; }
-.hint { color: #a0a0b0; font-size: 13px; margin-bottom: 16px; line-height: 1.5; }
-label { display: block; font-size: 12px; color: #7c7c8a; margin-bottom: 6px; margin-top: 14px; }
-label:first-of-type { margin-top: 0; }
-.file-input {
-  display: flex; align-items: center; gap: 10px;
-  background: #0a0e1a; border: 1px solid #2a3142; border-radius: 8px; padding: 8px 12px;
-}
-.file-input input[type="file"] { display: none; }
-.file-btn {
-  background: #f0f0f5; color: #0a0e1a; border: none; padding: 6px 14px;
-  border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer;
-}
-.file-name { color: #a0a0b0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.buttons { display: flex; gap: 10px; margin-top: 16px; }
-.btn { padding: 10px 20px; border-radius: 8px; border: none; font-size: 14px; font-weight: 600; cursor: pointer; }
-.btn-primary { background: #ec4899; color: white; }
-.btn-primary:hover { background: #d63884; }
-.btn-secondary { background: #1a1f2e; color: #a0a0b0; border: 1px solid #2a3142; }
-.btn-secondary:hover { border-color: #ec4899; color: #f0f0f5; }
-pre {
-  background: #0a0e1a; border: 1px solid #2a3142; border-radius: 8px;
-  padding: 16px; margin-top: 16px; font-family: Menlo, Monaco, monospace;
-  font-size: 12px; color: #a0a0b0; overflow: auto; white-space: pre; max-height: 500px; min-height: 40px;
-}
-select {
-  background: #0a0e1a; color: #f0f0f5; border: 1px solid #2a3142;
-  border-radius: 8px; padding: 10px 12px; font-size: 14px; width: 100%;
-}
-.footer { text-align: center; color: #7c7c8a; font-size: 11px; margin-top: 24px; padding-top: 16px; }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    background: #0a0e1a;
+    color: #f0f0f5;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+    padding: 18px 14px 40px;
+    max-width: 680px;
+    margin: 0 auto;
+  }
+  h1 { color: #ec4899; font-size: 23px; margin-bottom: 4px; letter-spacing: -0.3px; }
+  h1 a { color: inherit; text-decoration: none; }
+  .subtitle { color: #7c7c8a; font-size: 12.5px; margin-bottom: 20px; line-height: 1.4; }
+  .subtitle a { color: #ec4899; text-decoration: none; font-weight: 600; }
+
+  .tabs { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 18px; }
+  .tab {
+    background: #1a1f2e;
+    color: #a0a0b0;
+    border: 1px solid #2a3142;
+    padding: 9px 13px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 12.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: all 0.15s;
+  }
+  .tab:hover { border-color: #ec4899; }
+  .tab.active { background: #ec4899; color: #fff; border-color: #ec4899; }
+  .badge { font-size: 9px; padding: 2px 5px; border-radius: 4px; font-weight: 700; letter-spacing: 0.3px; }
+  .badge-new { background: #ec4899; color: #fff; }
+  .tab.active .badge-new { background: #fff; color: #ec4899; }
+  .badge-game { background: #10b981; color: #fff; }
+
+  .panel {
+    background: #131820;
+    border: 1px solid #2a3142;
+    border-radius: 12px;
+    padding: 18px;
+  }
+  h2 { font-size: 15.5px; margin-bottom: 12px; color: #f0f0f5; }
+  .hint { color: #8a8a9a; font-size: 12.5px; margin-bottom: 14px; line-height: 1.5; }
+
+  label { display: block; font-size: 11.5px; color: #7c7c8a; margin-bottom: 6px; margin-top: 14px; text-transform: uppercase; letter-spacing: 0.4px; }
+  label:first-of-type { margin-top: 0; }
+
+  .file-input {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: #0a0e1a;
+    border: 1px solid #2a3142;
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .file-input input[type="file"] { display: none; }
+  .file-btn {
+    background: #f0f0f5;
+    color: #0a0e1a;
+    border: none;
+    padding: 6px 13px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .file-name { color: #a0a0b0; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+
+  .buttons { display: flex; gap: 9px; margin-top: 15px; flex-wrap: wrap; }
+  .btn {
+    padding: 10px 18px;
+    border-radius: 8px;
+    border: none;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.15s;
+  }
+  .btn:active { opacity: 0.75; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-primary { background: #ec4899; color: #fff; }
+  .btn-secondary { background: #1a1f2e; color: #a0a0b0; border: 1px solid #2a3142; }
+
+  pre {
+    background: #0a0e1a;
+    border: 1px solid #2a3142;
+    border-radius: 8px;
+    padding: 14px;
+    margin-top: 14px;
+    font-family: "SF Mono", Menlo, Monaco, Consolas, monospace;
+    font-size: 11.5px;
+    color: #a0a0b0;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 460px;
+    min-height: 44px;
+    line-height: 1.5;
+  }
+
+  select {
+    background: #0a0e1a;
+    color: #f0f0f5;
+    border: 1px solid #2a3142;
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 13.5px;
+    width: 100%;
+    outline: none;
+  }
+  select:focus { border-color: #ec4899; }
+
+  .footer {
+    text-align: center;
+    color: #6c6c7a;
+    font-size: 11px;
+    margin-top: 22px;
+    line-height: 1.6;
+  }
+  .footer a {
+    color: #ec4899;
+    text-decoration: none;
+    font-weight: 700;
+  }
+  .footer a:hover { text-decoration: underline; }
 </style>
 </head>
 <body>
-<h1>Tencent PAK Tool</h1>
-<div class="subtitle">PUBG / Tencent PAK · Game patch studio · Vercel edition</div>
+
+<h1><a href="https://t.me/prompt_drop">Tencent PAK Tool</a></h1>
+<div class="subtitle">
+  PUBG / Tencent PAK · Game patch studio · by
+  <a href="https://t.me/prompt_drop">@prompt_drop</a>
+</div>
 
 <div class="tabs">
   <button class="tab active" data-tab="info">Info / List</button>
@@ -71,58 +153,63 @@ select {
   <button class="tab" data-tab="new-pak">New PAK no key <span class="badge badge-new">NEW</span></button>
 </div>
 
+<!-- INFO / LIST -->
 <div class="panel" id="panel-info">
-  <h2>Info & File List</h2>
+  <h2>Info &amp; File List</h2>
   <label>PAK / OBB file</label>
   <div class="file-input">
-    <button class="file-btn" onclick="document.getElementById('info-file').click()">Choose File</button>
+    <button class="file-btn" type="button" onclick="document.getElementById('info-file').click()">Choose File</button>
     <span class="file-name" id="info-filename">No file</span>
-    <input type="file" id="info-file" onchange="document.getElementById('info-filename').textContent = this.files[0]?.name || 'No file'">
+    <input type="file" id="info-file" onchange="setFileName(this,'info-filename')">
   </div>
   <div class="buttons">
-    <button class="btn btn-primary" onclick="doInfo()">Get Info</button>
-    <button class="btn btn-secondary" onclick="doList()">List Files</button>
+    <button class="btn btn-primary" type="button" onclick="doInfo()">Get Info</button>
+    <button class="btn btn-secondary" type="button" onclick="doList()">List Files</button>
   </div>
   <pre id="info-output">{}</pre>
 </div>
 
+<!-- EXTRACT -->
 <div class="panel" id="panel-extract" style="display:none">
   <h2>Extract Files</h2>
+  <p class="hint">Decrypts and decompresses every entry into a ZIP.</p>
   <label>PAK / OBB file</label>
   <div class="file-input">
-    <button class="file-btn" onclick="document.getElementById('extract-file').click()">Choose File</button>
+    <button class="file-btn" type="button" onclick="document.getElementById('extract-file').click()">Choose File</button>
     <span class="file-name" id="extract-filename">No file</span>
-    <input type="file" id="extract-file" onchange="document.getElementById('extract-filename').textContent = this.files[0]?.name || 'No file'">
+    <input type="file" id="extract-file" onchange="setFileName(this,'extract-filename')">
   </div>
   <div class="buttons">
-    <button class="btn btn-primary" onclick="doExtract()">Extract All (ZIP)</button>
+    <button class="btn btn-primary" type="button" onclick="doExtract()">Extract All (ZIP)</button>
   </div>
   <pre id="extract-output"></pre>
 </div>
 
+<!-- REMOVE KEY -->
 <div class="panel" id="panel-remove-key" style="display:none">
   <h2>Remove Key System</h2>
-  <p class="hint">Decrypts every entry, clears encryption flags, zeroes RSA key material, rebuilds index as plaintext. Output requires no password anywhere.</p>
+  <p class="hint">Decrypts every entry, clears encryption flags, zeroes RSA key material, rebuilds plaintext index. Output opens with no password.</p>
   <label>PAK / OBB file</label>
   <div class="file-input">
-    <button class="file-btn" onclick="document.getElementById('rk-file').click()">Choose File</button>
+    <button class="file-btn" type="button" onclick="document.getElementById('rk-file').click()">Choose File</button>
     <span class="file-name" id="rk-filename">No file</span>
-    <input type="file" id="rk-file" onchange="document.getElementById('rk-filename').textContent = this.files[0]?.name || 'No file'">
+    <input type="file" id="rk-file" onchange="setFileName(this,'rk-filename')">
   </div>
   <div class="buttons">
-    <button class="btn btn-primary" onclick="doRemoveKey()">Remove Key & Download</button>
+    <button class="btn btn-primary" type="button" onclick="doRemoveKey()">Remove Key &amp; Download</button>
   </div>
   <pre id="rk-output"></pre>
 </div>
 
+<!-- SET PASSWORD -->
 <div class="panel" id="panel-set-password" style="display:none">
   <h2>Set Password / Re-Encrypt</h2>
-  <p class="hint">Re-encrypts all entries with the chosen method. Index stays plaintext.</p>
+  <p class="hint">Re-encrypts entries with chosen method. Index stays plaintext so the PAK reads without a key.</p>
   <label>PAK / OBB file</label>
   <div class="file-input">
-    <button class="file-btn" onclick="document.getElementById('sp-file').click()">Choose File</button>
+    <button class="file-btn" type="button" onclick="document.getElementById('sp-file').click()">Choose File</button>
     <span class="file-name" id="sp-filename">No file</span>
-    <input type="file" id="sp-file" onchange="document.getElementById('sp-filename').textContent = this.files[0]?.name || 'No file'">
+    <input type="file" id="sp-file" onchange="setFileName(this,'sp-filename')">
   </div>
   <label>Encryption method</label>
   <select id="sp-method">
@@ -137,63 +224,75 @@ select {
     <option value="0">None (strip — same as Remove Key)</option>
   </select>
   <div class="buttons">
-    <button class="btn btn-primary" onclick="doSetPassword()">Apply & Download</button>
+    <button class="btn btn-primary" type="button" onclick="doSetPassword()">Apply &amp; Download</button>
   </div>
   <pre id="sp-output"></pre>
 </div>
 
+<!-- INJECT -->
 <div class="panel" id="panel-inject" style="display:none">
   <h2>Inject Files</h2>
-  <p class="hint">Upload target PAK + ZIP of files. Paths matching existing entries are replaced.</p>
+  <p class="hint">Upload target PAK + ZIP of files. Matching paths are replaced; new paths are added.</p>
   <label>Target PAK / OBB</label>
   <div class="file-input">
-    <button class="file-btn" onclick="document.getElementById('inj-file').click()">Choose File</button>
+    <button class="file-btn" type="button" onclick="document.getElementById('inj-file').click()">Choose File</button>
     <span class="file-name" id="inj-filename">No file</span>
-    <input type="file" id="inj-file" onchange="document.getElementById('inj-filename').textContent = this.files[0]?.name || 'No file'">
+    <input type="file" id="inj-file" onchange="setFileName(this,'inj-filename')">
   </div>
   <label>Files to inject (ZIP)</label>
   <div class="file-input">
-    <button class="file-btn" onclick="document.getElementById('inj-zip').click()">Choose File</button>
+    <button class="file-btn" type="button" onclick="document.getElementById('inj-zip').click()">Choose File</button>
     <span class="file-name" id="inj-zipname">No file</span>
-    <input type="file" id="inj-zip" accept=".zip" onchange="document.getElementById('inj-zipname').textContent = this.files[0]?.name || 'No file'">
+    <input type="file" id="inj-zip" accept=".zip" onchange="setFileName(this,'inj-zipname')">
   </div>
   <div class="buttons">
-    <button class="btn btn-primary" onclick="doInject()">Inject & Download</button>
+    <button class="btn btn-primary" type="button" onclick="doInject()">Inject &amp; Download</button>
   </div>
   <pre id="inj-output"></pre>
 </div>
 
+<!-- NEW PAK -->
 <div class="panel" id="panel-new-pak" style="display:none">
   <h2>New PAK (no key)</h2>
-  <p class="hint">Template PAK supplies version/mount point/footer. Entries are written unencrypted.</p>
+  <p class="hint">Template PAK supplies version, mount point, footer structure. All entries are written unencrypted.</p>
   <label>Template PAK</label>
   <div class="file-input">
-    <button class="file-btn" onclick="document.getElementById('np-template').click()">Choose File</button>
+    <button class="file-btn" type="button" onclick="document.getElementById('np-template').click()">Choose File</button>
     <span class="file-name" id="np-templatename">No file</span>
-    <input type="file" id="np-template" onchange="document.getElementById('np-templatename').textContent = this.files[0]?.name || 'No file'">
+    <input type="file" id="np-template" onchange="setFileName(this,'np-templatename')">
   </div>
   <label>Files (ZIP)</label>
   <div class="file-input">
-    <button class="file-btn" onclick="document.getElementById('np-files').click()">Choose File</button>
+    <button class="file-btn" type="button" onclick="document.getElementById('np-files').click()">Choose File</button>
     <span class="file-name" id="np-filesname">No file</span>
-    <input type="file" id="np-files" accept=".zip" onchange="document.getElementById('np-filesname').textContent = this.files[0]?.name || 'No file'">
+    <input type="file" id="np-files" accept=".zip" onchange="setFileName(this,'np-filesname')">
   </div>
   <div class="buttons">
-    <button class="btn btn-primary" onclick="doNewPak()">Build & Download</button>
+    <button class="btn btn-primary" type="button" onclick="doNewPak()">Build &amp; Download</button>
   </div>
   <pre id="np-output"></pre>
 </div>
 
-<div class="footer">Upload limit 100 MB · Download limit 4.5 MB (Hobby) / 10 MB (Pro)</div>
+<div class="footer">
+  Upload limit 100 MB · Free instance sleeps after 15 min idle<br>
+  First request after sleep takes ~30 s<br>
+  <a href="https://t.me/prompt_drop" target="_blank" rel="noopener">@prompt_drop</a>
+</div>
 
 <script>
+function setFileName(input, targetId) {
+  const el = document.getElementById(targetId);
+  el.textContent = (input.files && input.files[0]) ? input.files[0].name : 'No file';
+}
+
 document.querySelectorAll('.tab').forEach(t => {
-  t.onclick = () => {
+  t.addEventListener('click', () => {
     document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
     document.querySelectorAll('.panel').forEach(x => x.style.display = 'none');
     t.classList.add('active');
-    document.getElementById('panel-' + t.dataset.tab).style.display = 'block';
-  };
+    const panel = document.getElementById('panel-' + t.dataset.tab);
+    if (panel) panel.style.display = 'block';
+  });
 });
 
 async function uploadAndDownload(url, formData, outputEl, filename) {
@@ -201,87 +300,98 @@ async function uploadAndDownload(url, formData, outputEl, filename) {
   try {
     const r = await fetch(url, { method: 'POST', body: formData });
     if (!r.ok) {
-      const err = await r.json().catch(() => ({error: r.statusText}));
-      outputEl.textContent = 'Error: ' + (err.error || r.status);
+      let msg = r.statusText;
+      try { const j = await r.json(); if (j && j.error) msg = j.error; } catch (_) {}
+      outputEl.textContent = 'Error ' + r.status + ': ' + msg;
       return;
     }
     const blob = await r.blob();
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    const objUrl = URL.createObjectURL(blob);
+    a.href = objUrl;
     a.download = filename;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(a.href);
-    outputEl.textContent = 'Done — downloaded ' + filename;
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(objUrl), 1500);
+    outputEl.textContent = 'Done — downloaded ' + filename + ' (' + Math.round(blob.size / 1024) + ' KB)';
   } catch (e) {
-    outputEl.textContent = 'Error: ' + e.message;
+    outputEl.textContent = 'Network error: ' + e.message;
   }
 }
 
 async function doInfo() {
   const f = document.getElementById('info-file').files[0];
-  if (!f) return;
-  const fd = new FormData(); fd.append('file', f);
   const out = document.getElementById('info-output');
+  if (!f) { out.textContent = 'Pick a file first.'; return; }
+  const fd = new FormData(); fd.append('file', f);
   out.textContent = 'Loading...';
   try {
     const r = await fetch('/api/info', { method: 'POST', body: fd });
-    out.textContent = JSON.stringify(await r.json(), null, 2);
+    const j = await r.json();
+    out.textContent = JSON.stringify(j, null, 2);
   } catch (e) { out.textContent = 'Error: ' + e.message; }
 }
 
 async function doList() {
   const f = document.getElementById('info-file').files[0];
-  if (!f) return;
-  const fd = new FormData(); fd.append('file', f);
   const out = document.getElementById('info-output');
+  if (!f) { out.textContent = 'Pick a file first.'; return; }
+  const fd = new FormData(); fd.append('file', f);
   out.textContent = 'Loading...';
   try {
     const r = await fetch('/api/list', { method: 'POST', body: fd });
-    out.textContent = JSON.stringify(await r.json(), null, 2);
+    const j = await r.json();
+    out.textContent = JSON.stringify(j, null, 2);
   } catch (e) { out.textContent = 'Error: ' + e.message; }
 }
 
 async function doExtract() {
   const f = document.getElementById('extract-file').files[0];
-  if (!f) return;
+  const out = document.getElementById('extract-output');
+  if (!f) { out.textContent = 'Pick a file first.'; return; }
   const fd = new FormData(); fd.append('file', f);
-  await uploadAndDownload('/api/extract', fd, document.getElementById('extract-output'), 'extracted.zip');
+  await uploadAndDownload('/api/extract', fd, out, 'extracted.zip');
 }
 
 async function doRemoveKey() {
   const f = document.getElementById('rk-file').files[0];
-  if (!f) return;
+  const out = document.getElementById('rk-output');
+  if (!f) { out.textContent = 'Pick a file first.'; return; }
   const fd = new FormData(); fd.append('file', f);
-  await uploadAndDownload('/api/remove-key', fd, document.getElementById('rk-output'), f.name);
+  await uploadAndDownload('/api/remove-key', fd, out, f.name);
 }
 
 async function doSetPassword() {
   const f = document.getElementById('sp-file').files[0];
-  if (!f) return;
+  const out = document.getElementById('sp-output');
+  if (!f) { out.textContent = 'Pick a file first.'; return; }
   const fd = new FormData();
   fd.append('file', f);
   fd.append('method', document.getElementById('sp-method').value);
-  await uploadAndDownload('/api/set-password', fd, document.getElementById('sp-output'), f.name);
+  await uploadAndDownload('/api/set-password', fd, out, f.name);
 }
 
 async function doInject() {
   const f = document.getElementById('inj-file').files[0];
   const z = document.getElementById('inj-zip').files[0];
-  if (!f || !z) return;
+  const out = document.getElementById('inj-output');
+  if (!f || !z) { out.textContent = 'Pick both PAK and ZIP.'; return; }
   const fd = new FormData();
   fd.append('file', f);
   fd.append('files', z);
-  await uploadAndDownload('/api/inject', fd, document.getElementById('inj-output'), f.name);
+  await uploadAndDownload('/api/inject', fd, out, f.name);
 }
 
 async function doNewPak() {
   const t = document.getElementById('np-template').files[0];
   const z = document.getElementById('np-files').files[0];
-  if (!t || !z) return;
+  const out = document.getElementById('np-output');
+  if (!t || !z) { out.textContent = 'Pick template PAK and ZIP.'; return; }
   const fd = new FormData();
   fd.append('template', t);
   fd.append('files', z);
-  await uploadAndDownload('/api/new-pak', fd, document.getElementById('np-output'), 'new.pak');
+  await uploadAndDownload('/api/new-pak', fd, out, 'new.pak');
 }
 </script>
 </body>
