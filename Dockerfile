@@ -4,14 +4,18 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         lua5.3 \
-        openjdk-17-jre-headless \
-        curl \
+        openjdk-17-jdk-headless \
+        git \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-RUN curl -fsSL -o /opt/unluac.jar \
-    https://github.com/HansWessels/unluac/releases/latest/download/unluac.jar \
-    || echo "unluac download failed - will fall back to disassembly only"
+RUN git clone --depth 1 https://github.com/HansWessels/unluac.git /opt/unluac-src \
+    && cd /opt/unluac-src \
+    && mkdir -p build \
+    && find src -name "*.java" > sources.txt \
+    && javac -d build @sources.txt \
+    && jar cfe /opt/unluac.jar unluac.Main -C build . \
+    && rm -rf /opt/unluac-src
 
 WORKDIR /app
 
