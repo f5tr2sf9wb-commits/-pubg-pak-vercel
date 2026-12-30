@@ -71,12 +71,11 @@ def _neutralize_proto(p):
     p.upvalues = []
     p.upvalue_names = []
     p.locvars = []
-    p.lineinfo = []
+    p.lineinfo = b''
     return True
 
 
 def _block_has_fail(p, start, end):
-    """Check if instruction range [start, end) references fail/prompt strings or early return"""
     if start < 0:
         start = 0
     if end > len(p.code):
@@ -101,43 +100,31 @@ def _block_has_fail(p, start, end):
                         if kw in s:
                             fail_score += 1
         elif op == OP_RETURN:
-            # early return B=1 (no values) or B=2 (1 value) often means abort/return
             if B <= 2:
                 fail_score += 2
     return fail_score >= 2
 
 
 def auto_strip_bytecode(bytecode: bytes):
-    """
-    Parse Lua 5.3 bytecode, find key checks, patch them.
-    Returns (new_bytecode, modified_count, details_list)
-    """
     ch = parse(bytecode)
     protos = flatten_protos(ch.main)
     details = []
     modified = 0
 
-    # Pass 1: neutralize standalone key-check functions
     for pid in range(1, len(protos)):
         p = protos[pid]
         strings = proto_strings(p)
         score, strong, medium = _score_strings(strings)
         code_len = len(p.code)
-
-        # Skip huge feature functions from total neutralization
         is_huge = code_len > 400 or len(p.protos) > 20
 
         if (score >= 3 or strong >= 1) and not is_huge:
-            # Also ensure it's not a UI builder with tons of constants?
-            # Neutralize to return true
             _neutralize_proto(p)
             modified += 1
             details.append(f'Proto #{pid}: neutralized -> return true (score={score}, strong={strong})')
         elif score >= 5 and is_huge:
-            # Large function with key strings: use branch bypass below
             details.append(f'Proto #{pid}: large with key strings, trying inline branch bypass')
 
-    # Pass 2: inline conditional branch bypass in all protos
     for pid, p in enumerate(protos):
         code = p.code
         i = 0
@@ -148,7 +135,6 @@ def auto_strip_bytecode(bytecode: bytes):
                 if nop == OP_JMP:
                     jmp_target = i + 2 + nsBx
 
-                    # check if this test relates to key/fail
                     win_strings = []
                     for pc in range(max(0, i - 12), min(len(code), i + 12)):
                         o2, _, _, _, bx2, _ = decode(code[pc])
@@ -162,7 +148,6 @@ def auto_strip_bytecode(bytecode: bytes):
 
                     w_score, w_strong, w_medium = _score_strings(win_strings)
                     if w_score == 0:
-                        # Also check proto-level strings if this proto itself is suspicious
                         p_strings = proto_strings(p)
                         p_score, p_strong, _ = _score_strings(p_strings)
                         if p_score < 3:
@@ -175,12 +160,10 @@ def auto_strip_bytecode(bytecode: bytes):
                     fail_target = _block_has_fail(p, jmp_target, min(len(code), jmp_target + 30))
 
                     if fail_fall and not fail_target:
-                        # skip fail fallthrough: replace test with no-op MOVE 0 0
                         code[i] = encode_ABC(OP_MOVE, 0, 0, 0)
                         modified += 1
                         details.append(f'Proto #{pid} pc {i}: inline fail fallthrough bypassed (skip -> JMP)')
                     elif fail_target and not fail_fall:
-                        # skip fail target: replace test with LOADBOOL 0 0 1 (always pc++)
                         code[i] = encode_ABC(OP_LOADBOOL, 0, 0, 1)
                         modified += 1
                         details.append(f'Proto #{pid} pc {i}: inline fail target bypassed (force skip JMP)')
@@ -191,8 +174,6 @@ def auto_strip_bytecode(bytecode: bytes):
 
 
 def strip_key_checks(source: str):
-    """Fallback for plaintext Lua source (not bytecode)."""
-    # Simple text-based stripping if someone uploads source
     count = 0
     lines = source.splitlines()
     out = []
