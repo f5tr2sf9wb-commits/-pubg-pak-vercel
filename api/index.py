@@ -14,7 +14,6 @@ from lib.pak_ops import (
 app = Flask(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-
 CANDIDATE_DIRS = [
     BASE_DIR / 'public',
     BASE_DIR,
@@ -36,30 +35,9 @@ def _find_index():
 def serve_index():
     p = _find_index()
     if p is None:
-        return jsonify(
-            error='index.html not found on server',
-            searched=[str(d) for d in CANDIDATE_DIRS],
-            cwd=os.getcwd(),
-        ), 404
+        return jsonify(error='index.html not found',
+                       searched=[str(d) for d in CANDIDATE_DIRS]), 404
     return send_file(str(p), mimetype='text/html')
-
-
-@app.route('/debug')
-def debug():
-    files = []
-    for x in BASE_DIR.rglob('*'):
-        if x.is_file():
-            try:
-                files.append(str(x.relative_to(BASE_DIR)))
-            except Exception:
-                pass
-    return jsonify({
-        'base': str(BASE_DIR),
-        'cwd': os.getcwd(),
-        'index_found': str(_find_index()) if _find_index() else None,
-        'candidates': {str(d): (d / 'index.html').is_file() for d in CANDIDATE_DIRS},
-        'files': sorted(files)[:300],
-    })
 
 
 def _save(f, d):
@@ -177,14 +155,15 @@ def api_set_password():
     if not f:
         return jsonify(error='no file'), 400
     try:
-        method = int(request.form.get('method', '2'))
+        method = int(request.form.get('method', '16'))
     except ValueError:
         return jsonify(error='bad method'), 400
+    compress = request.form.get('compress', 'keep')
     with tempfile.TemporaryDirectory() as d:
         src = _save(f, d)
         dst = os.path.join(d, 'enc_' + f.filename)
         try:
-            set_password(src, dst, method)
+            set_password(src, dst, method, compress)
         except Exception as e:
             return jsonify(error=str(e)), 400
         return send_file(dst, as_attachment=True, download_name=f.filename,
