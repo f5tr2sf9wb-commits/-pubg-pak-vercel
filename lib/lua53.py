@@ -180,28 +180,23 @@ class _Writer:
 
 
 def _read_string(r):
-    b = r.u8()
-    if b == 0xFF:
-        size = r.read_sizet()
-    else:
-        size = b
+    """Lua 5.3: string size is size_t (4 or 8 bytes); includes trailing NUL."""
+    size = r.read_sizet()
     if size == 0:
         return None
-    size -= 1
-    return r.read(size)
+    data = r.read(size)
+    if data.endswith(b'\x00'):
+        data = data[:-1]
+    return data
 
 
 def _write_string(w, s):
     if s is None:
-        w.u8(0)
+        w.write_sizet(0)
         return
-    size = len(s) + 1
-    if size < 0xFF:
-        w.u8(size)
-    else:
-        w.u8(0xFF)
-        w.write_sizet(size)
+    w.write_sizet(len(s) + 1)
     w.raw(s)
+    w.u8(0)
 
 
 def _read_proto(r):
