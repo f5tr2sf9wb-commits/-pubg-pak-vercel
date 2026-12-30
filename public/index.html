@@ -56,6 +56,10 @@
     font-size: 11.5px; color: #a0a0b0; overflow: auto; white-space: pre-wrap;
     word-break: break-word; max-height: 460px; min-height: 44px; line-height: 1.5;
   }
+  textarea {
+    background:#0a0e1a; color:#e0e0f0; border:1px solid #2a3142; border-radius:8px;
+    padding:12px; font-family:monospace; font-size:12px; width:100%; min-height:280px; resize:vertical;
+  }
   select {
     background: #0a0e1a; color: #f0f0f5; border: 1px solid #2a3142;
     border-radius: 8px; padding: 10px 12px; font-size: 13.5px; width: 100%; outline: none;
@@ -73,17 +77,17 @@
   <button class="tab active" data-tab="strip-key">Strip Key <span class="badge badge-hot">ONE CLICK</span></button>
   <button class="tab" data-tab="info">Info / List</button>
   <button class="tab" data-tab="extract">Extract</button>
-  <button class="tab" data-tab="lua-editor">Lua Editor <span class="badge badge-new">NEW</span></button>
+  <button class="tab" data-tab="lua-editor">Lua Inspector <span class="badge badge-new">NEW</span></button>
   <button class="tab" data-tab="inject">Inject</button>
   <button class="tab" data-tab="set-password">Set Password</button>
 </div>
 
 <div class="panel" id="panel-strip-key">
-  <h2>Strip Key Check — One Click</h2>
+  <h2>Strip Key Check — One Click (Pure Python)</h2>
   <p class="hint">
     Upload original <b>game_patch_4.7.0.21796-5.pak</b>.<br>
-    Server decompiles every Lua file, removes key checks, recompiles with <code>luac5.3 -s</code>,
-    repacks with original compression (ZSTD) + encryption (SIMPLE2).<br>
+    Server parses Lua 5.3 bytecode in pure Python, neutralizes key checks and inline fail branches,
+    preserves original compression (ZSTD) + encryption (SIMPLE2).<br>
     Download → rename to original filename → drop into game.
   </p>
   <label>Original PAK file</label>
@@ -128,22 +132,24 @@
 </div>
 
 <div class="panel" id="panel-lua-editor" style="display:none">
-  <h2>Lua Editor</h2>
+  <h2>Lua Inspector &amp; Patcher</h2>
   <p class="hint">
-    Upload .lua file (bytecode or source). Server decompiles bytecode with unluac.
-    Edit source, click <b>Compile &amp; Download Bytecode</b>.
+    Upload .lua file (bytecode). Pure-Python Lua 5.3 parser shows Protos, strings, disassembly.
+    Click <b>Auto-Strip &amp; Download</b> to patch key checks directly in bytecode.
   </p>
   <label>Lua file</label>
   <div class="file-input">
     <button class="file-btn" type="button" onclick="document.getElementById('le-file').click()">Choose File</button>
     <span class="file-name" id="le-filename">No file</span>
-    <input type="file" id="le-file" accept=".lua" onchange="setFileName(this,'le-filename'); loadLua();">
+    <input type="file" id="le-file" accept=".lua" onchange="setFileName(this,'le-filename'); inspectLua();">
   </div>
-  <label>Source</label>
-  <textarea id="le-source" style="background:#0a0e1a;color:#e0e0f0;border:1px solid #2a3142;border-radius:8px;padding:12px;font-family:monospace;font-size:12px;width:100%;min-height:280px;resize:vertical;"></textarea>
+  <label>Strings in bytecode</label>
+  <pre id="le-strings" style="max-height:160px">—</pre>
+  <label>Disassembly</label>
+  <textarea id="le-source" readonly></textarea>
   <div class="buttons">
-    <button class="btn btn-primary" type="button" onclick="doCompileLua()">Compile &amp; Download Bytecode</button>
-    <button class="btn btn-secondary" type="button" onclick="doDisasm()">Disassemble</button>
+    <button class="btn btn-hot" type="button" onclick="doAutoStripLua()">Auto-Strip &amp; Download</button>
+    <button class="btn btn-secondary" type="button" onclick="inspectLua()">Re-inspect</button>
   </div>
   <pre id="le-output"></pre>
 </div>
@@ -234,8 +240,10 @@ async function uploadAndDownload(url, fd, out, filename) {
     const total = r.headers.get('X-Lua-Total');
     const mod = r.headers.get('X-Lua-Modified');
     const errs = r.headers.get('X-Lua-Errors');
+    const det = r.headers.get('X-Details');
     let extra = '';
     if (total) extra += ` (${mod}/${total} Lua modified)`;
+    if (det) extra += ` | ${decodeURIComponent(det)}`;
     if (errs && errs !== '0') {
       const first = decodeURIComponent(r.headers.get('X-First-Error') || '');
       extra += ` | errors: ${errs} | ${first}`;
@@ -284,58 +292,34 @@ async function doExtract() {
   await uploadAndDownload('/api/extract', fd, out, 'extracted.zip');
 }
 
-async function loadLua() {
+async function inspectLua() {
   const f = document.getElementById('le-file').files[0];
   const out = document.getElementById('le-output');
   const ta = document.getElementById('le-source');
+  const strs = document.getElementById('le-strings');
   if (!f) return;
-  out.textContent = 'Decompiling...';
+  out.textContent = 'Inspecting...';
   ta.value = '';
-  try {
-    const fd = new FormData(); fd.append('file', f);
-    const r = await fetch('/api/lua/decompile', { method: 'POST', body: fd });
-    const j = await r.json();
-    if (j.error) { out.textContent = 'Error: ' + j.error; return; }
-    ta.value = j.source || '';
-    out.textContent = j.was_bytecode ? 'Decompiled from bytecode.' : 'Loaded source.';
-  } catch (e) { out.textContent = 'Network error: ' + e.message; }
-}
-
-async function doDisasm() {
-  const f = document.getElementById('le-file').files[0];
-  const out = document.getElementById('le-output');
-  if (!f) { out.textContent = 'Pick a file.'; return; }
-  out.textContent = 'Disassembling...';
+  strs.textContent = '—';
   try {
     const fd = new FormData(); fd.append('file', f);
     const r = await fetch('/api/lua/disasm', { method: 'POST', body: fd });
     const j = await r.json();
     if (j.error) { out.textContent = 'Error: ' + j.error; return; }
-    out.textContent = j.text || '(empty)';
+    ta.value = j.text || '';
+    if (j.strings) {
+      strs.textContent = j.strings.map(s => '• ' + s).join('\n');
+    }
+    out.textContent = j.was_bytecode ? `Lua 5.3 bytecode, ${j.proto_count} protos.` : 'Plaintext source.';
   } catch (e) { out.textContent = 'Network error: ' + e.message; }
 }
 
-async function doCompileLua() {
-  const src = document.getElementById('le-source').value;
+async function doAutoStripLua() {
+  const f = document.getElementById('le-file').files[0];
   const out = document.getElementById('le-output');
-  if (!src.trim()) { out.textContent = 'Empty source.'; return; }
-  out.textContent = 'Compiling...';
-  try {
-    const fd = new FormData(); fd.append('source', src);
-    const r = await fetch('/api/lua/compile', { method: 'POST', body: fd });
-    if (!r.ok) {
-      const j = await r.json().catch(() => ({}));
-      out.textContent = 'Error: ' + (j.error || r.status);
-      return;
-    }
-    const blob = await r.blob();
-    const a = document.createElement('a');
-    const u = URL.createObjectURL(blob);
-    a.href = u; a.download = 'compiled.lua';
-    document.body.appendChild(a); a.click(); document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(u), 1500);
-    out.textContent = 'Done — compiled.lua (' + Math.round(blob.size / 1024) + ' KB)';
-  } catch (e) { out.textContent = 'Network error: ' + e.message; }
+  if (!f) { out.textContent = 'Pick a file.'; return; }
+  const fd = new FormData(); fd.append('file', f);
+  await uploadAndDownload('/api/lua/auto-strip', fd, out, 'stripped.lua');
 }
 
 async function doInject() {
