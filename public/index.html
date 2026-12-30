@@ -117,7 +117,7 @@ select {
 
 <div class="panel" id="panel-set-password" style="display:none">
   <h2>Set Password / Re-Encrypt</h2>
-  <p class="hint">Re-encrypts all entries with the chosen method. Index stays plaintext, so the PAK reads without a key but content is encrypted under the selected scheme.</p>
+  <p class="hint">Re-encrypts all entries with the chosen method. Index stays plaintext.</p>
   <label>PAK / OBB file</label>
   <div class="file-input">
     <button class="file-btn" onclick="document.getElementById('sp-file').click()">Choose File</button>
@@ -144,7 +144,7 @@ select {
 
 <div class="panel" id="panel-inject" style="display:none">
   <h2>Inject Files</h2>
-  <p class="hint">Upload target PAK + ZIP of files. Matching paths are replaced; new ones are added. Original encryption methods are preserved.</p>
+  <p class="hint">Upload target PAK + ZIP of files. Paths matching existing entries are replaced.</p>
   <label>Target PAK / OBB</label>
   <div class="file-input">
     <button class="file-btn" onclick="document.getElementById('inj-file').click()">Choose File</button>
@@ -165,7 +165,7 @@ select {
 
 <div class="panel" id="panel-new-pak" style="display:none">
   <h2>New PAK (no key)</h2>
-  <p class="hint">Template PAK supplies version/mount point/footer structure. All entries are written unencrypted.</p>
+  <p class="hint">Template PAK supplies version/mount point/footer. Entries are written unencrypted.</p>
   <label>Template PAK</label>
   <div class="file-input">
     <button class="file-btn" onclick="document.getElementById('np-template').click()">Choose File</button>
