@@ -60,11 +60,10 @@ def _score_strings(strings):
 
 
 def _neutralize_proto(p):
-    """Replace proto body with: return true"""
     p.maxstacksize = max(p.maxstacksize, 2)
     p.code = [
-        encode_ABC(OP_LOADBOOL, 0, 1, 0),  # R(0) = true
-        encode_ABC(OP_RETURN, 0, 2, 0),    # return R(0)
+        encode_ABC(OP_LOADBOOL, 0, 1, 0),
+        encode_ABC(OP_RETURN, 0, 2, 0),
     ]
     p.constants = []
     p.protos = []
