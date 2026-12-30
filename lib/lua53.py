@@ -1,3 +1,4 @@
+# lib/lua53.py
 import struct
 
 OPNAMES = [
@@ -56,7 +57,7 @@ class Constant:
             return None
         if self.tag == 1:
             return bool(self.value)
-        if self.tag == 3 or self.tag == 19:
+        if self.tag in (3, 19):
             return self.value
         if self.tag in (4, 20):
             if self.value is None:
@@ -90,29 +91,25 @@ class Chunk:
         self.version = 0x53
         self.format = 0
         self.luac_data = b'\x19\x93\r\n\x1a\n'
-        self.int_size = 4
-        self.sizet_size = 8
         self.inst_size = 4
-        self.lua_int_size = 8
-        self.lua_num_size = 8
+        self.int_sz = 8
+        self.num_sz = 8
+        self.str_mode = 'lua53'
+        self.line_mode = 'bytes'
         self.luac_int = 0x5678
         self.luac_num = 370.5
         self.main = None
-        self._end_pos = 0
 
 
 class _Reader:
-    def __init__(self, data, sizet_size=8):
+    def __init__(self, data):
         self.data = data
         self.pos = 0
-        self.sizet_size = sizet_size
-        self.lua_int_size = 8
-        self.lua_num_size = 8
 
     def read(self, n):
         if n < 0 or self.pos + n > len(self.data):
             raise ValueError(
-                f'EOF at offset {self.pos} (need {n} bytes, have {len(self.data) - self.pos})'
+                f'EOF at {self.pos} (need {n}, have {len(self.data) - self.pos})'
             )
         b = self.data[self.pos:self.pos + n]
         self.pos += n
@@ -121,32 +118,30 @@ class _Reader:
     def u8(self):
         return self.read(1)[0]
 
-    def i32(self):
-        return struct.unpack('<i', self.read(4))[0]
-
     def u32(self):
         return struct.unpack('<I', self.read(4))[0]
 
-    def lua_int(self):
-        if self.lua_int_size == 8:
+    def i32(self):
+        return struct.unpack('<i', self.read(4))[0]
+
+    def u64(self):
+        return struct.unpack('<Q', self.read(8))[0]
+
+    def read_int(self, sz):
+        if sz == 8:
             return struct.unpack('<q', self.read(8))[0]
         return struct.unpack('<i', self.read(4))[0]
 
-    def lua_num(self):
-        if self.lua_num_size == 8:
+    def read_num(self, sz):
+        if sz == 8:
             return struct.unpack('<d', self.read(8))[0]
         return struct.unpack('<f', self.read(4))[0]
 
-    def read_sizet(self):
-        if self.sizet_size == 8:
-            return struct.unpack('<Q', self.read(8))[0]
-        return struct.unpack('<I', self.read(4))[0]
-
 
 class _Writer:
-    def __init__(self, chunk):
+    def __init__(self, ch):
         self.buf = bytearray()
-        self.chunk = chunk
+        self.ch = ch
 
     def raw(self, b):
         self.buf += b
@@ -154,51 +149,84 @@ class _Writer:
     def u8(self, v):
         self.buf.append(v & 0xFF)
 
-    def i32(self, v):
-        self.buf += struct.pack('<i', v)
-
     def u32(self, v):
         self.buf += struct.pack('<I', v & 0xFFFFFFFF)
 
-    def lua_int(self, v):
-        if self.chunk.lua_int_size == 8:
+    def i32(self, v):
+        self.buf += struct.pack('<i', v)
+
+    def u64(self, v):
+        self.buf += struct.pack('<Q', v & 0xFFFFFFFFFFFFFFFF)
+
+    def write_int(self, v, sz):
+        if sz == 8:
             self.buf += struct.pack('<q', v)
         else:
             self.buf += struct.pack('<i', v)
 
-    def lua_num(self, v):
-        if self.chunk.lua_num_size == 8:
+    def write_num(self, v, sz):
+        if sz == 8:
             self.buf += struct.pack('<d', v)
         else:
             self.buf += struct.pack('<f', v)
 
-    def write_sizet(self, v):
-        if self.chunk.sizet_size == 8:
-            self.buf += struct.pack('<Q', v & 0xFFFFFFFFFFFFFFFF)
+
+def _read_string(r, mode):
+    if mode == 'lua53':
+        b = r.u8()
+        if b == 0xFF:
+            size = r.u32()
         else:
-            self.buf += struct.pack('<I', v & 0xFFFFFFFF)
-
-
-def _read_string(r):
-    """Lua 5.3 DumpString format: dumped size field = len(content)+1, but only
-    len(content) bytes actually follow in the stream (no stored NUL terminator)."""
-    size = r.read_sizet()
+            size = b
+    elif mode == 'u8':
+        size = r.u8()
+    elif mode == 'u32':
+        size = r.u32()
+    elif mode == 'u64':
+        size = r.u64()
+    else:
+        raise ValueError('bad str mode')
     if size == 0:
         return None
-    return r.read(size - 1)
+    size -= 1
+    if size < 0 or size > len(r.data) - r.pos:
+        raise ValueError(f'bad string len {size} at {r.pos}')
+    data = r.read(size)
+    return data
 
 
-def _write_string(w, s):
+def _write_string(w, s, mode):
     if s is None:
-        w.write_sizet(0)
+        if mode == 'lua53':
+            w.u8(0)
+        elif mode == 'u8':
+            w.u8(0)
+        elif mode == 'u32':
+            w.u32(0)
+        elif mode == 'u64':
+            w.u64(0)
         return
-    w.write_sizet(len(s) + 1)
+    size = len(s) + 1
+    if mode == 'lua53':
+        if size < 0xFF:
+            w.u8(size)
+        else:
+            w.u8(0xFF)
+            w.u32(size)
+    elif mode == 'u8':
+        if size > 0xFE:
+            raise ValueError('string too long for u8 mode')
+        w.u8(size)
+    elif mode == 'u32':
+        w.u32(size)
+    elif mode == 'u64':
+        w.u64(size)
     w.raw(s)
 
 
-def _read_proto(r):
+def _read_proto(r, ch):
     p = Proto()
-    p.source = _read_string(r)
+    p.source = _read_string(r, ch.str_mode)
     p.linedefined = r.i32()
     p.lastlinedefined = r.i32()
     p.numparams = r.u8()
@@ -207,67 +235,67 @@ def _read_proto(r):
 
     n = r.i32()
     if n < 0 or n > 2000000:
-        raise ValueError(f'bad code size {n} at offset {r.pos}')
+        raise ValueError(f'bad code size {n} at {r.pos}')
     p.code = [r.u32() for _ in range(n)]
 
     nk = r.i32()
     if nk < 0 or nk > 2000000:
-        raise ValueError(f'bad const count {nk} at offset {r.pos}')
+        raise ValueError(f'bad const count {nk} at {r.pos}')
     p.constants = []
     for _ in range(nk):
         t = r.u8()
         if t == 0:
             p.constants.append(Constant(0, None))
         elif t == 1:
-            v = r.u8()
-            p.constants.append(Constant(1, v != 0))
+            p.constants.append(Constant(1, r.u8() != 0))
         elif t == 3:
-            p.constants.append(Constant(3, r.lua_num()))
+            p.constants.append(Constant(3, r.read_num(ch.num_sz)))
         elif t == 19:
-            p.constants.append(Constant(19, r.lua_int()))
+            p.constants.append(Constant(19, r.read_int(ch.int_sz)))
         elif t in (4, 20):
-            p.constants.append(Constant(t, _read_string(r)))
+            p.constants.append(Constant(t, _read_string(r, ch.str_mode)))
         else:
-            raise ValueError(f'unknown const tag {t} at offset {r.pos}')
+            raise ValueError(f'unknown const tag {t} at {r.pos}')
 
     nu = r.i32()
     if nu < 0 or nu > 100000:
-        raise ValueError(f'bad upvalue count {nu} at offset {r.pos}')
+        raise ValueError(f'bad upvalue count {nu} at {r.pos}')
     p.upvalues = []
     for _ in range(nu):
-        instack = r.u8()
-        idx = r.u8()
-        p.upvalues.append((instack, idx))
+        p.upvalues.append((r.u8(), r.u8()))
 
     np_ = r.i32()
     if np_ < 0 or np_ > 100000:
-        raise ValueError(f'bad proto count {np_} at offset {r.pos}')
-    p.protos = [_read_proto(r) for _ in range(np_)]
+        raise ValueError(f'bad proto count {np_} at {r.pos}')
+    p.protos = [_read_proto(r, ch) for _ in range(np_)]
 
     nl = r.i32()
     if nl < 0 or nl > 2000000:
-        raise ValueError(f'bad lineinfo count {nl} at offset {r.pos}')
-    p.lineinfo = r.read(nl) if nl > 0 else b''
+        raise ValueError(f'bad lineinfo count {nl} at {r.pos}')
+    if ch.line_mode == 'bytes':
+        p.lineinfo = r.read(nl) if nl > 0 else b''
+    else:
+        p.lineinfo = r.read(nl * 4) if nl > 0 else b''
 
     nlv = r.i32()
     if nlv < 0 or nlv > 200000:
-        raise ValueError(f'bad locvar count {nlv} at offset {r.pos}')
+        raise ValueError(f'bad locvar count {nlv} at {r.pos}')
     p.locvars = []
     for _ in range(nlv):
-        vname = _read_string(r)
-        startpc = r.i32()
-        endpc = r.i32()
-        p.locvars.append((vname, startpc, endpc))
+        vname = _read_string(r, ch.str_mode)
+        spc = r.i32()
+        epc = r.i32()
+        p.locvars.append((vname, spc, epc))
 
     nun = r.i32()
     if nun < 0 or nun > 100000:
-        raise ValueError(f'bad upvalue-name count {nun} at offset {r.pos}')
-    p.upvalue_names = [_read_string(r) for _ in range(nun)]
+        raise ValueError(f'bad upval-name count {nun} at {r.pos}')
+    p.upvalue_names = [_read_string(r, ch.str_mode) for _ in range(nun)]
     return p
 
 
-def _write_proto(w, p):
-    _write_string(w, p.source)
+def _write_proto(w, p, ch):
+    _write_string(w, p.source, ch.str_mode)
     w.i32(p.linedefined)
     w.i32(p.lastlinedefined)
     w.u8(p.numparams)
@@ -286,87 +314,99 @@ def _write_proto(w, p):
         elif c.tag == 1:
             w.u8(1 if c.value else 0)
         elif c.tag == 3:
-            w.lua_num(c.value)
+            w.write_num(c.value, ch.num_sz)
         elif c.tag == 19:
-            w.lua_int(c.value)
+            w.write_int(c.value, ch.int_sz)
         elif c.tag in (4, 20):
-            _write_string(w, c.value)
+            _write_string(w, c.value, ch.str_mode)
         else:
             raise ValueError(f'bad tag {c.tag}')
 
     w.i32(len(p.upvalues))
-    for instack, idx in p.upvalues:
-        w.u8(instack)
-        w.u8(idx)
+    for a, b in p.upvalues:
+        w.u8(a)
+        w.u8(b)
 
     w.i32(len(p.protos))
     for sp in p.protos:
-        _write_proto(w, sp)
+        _write_proto(w, sp, ch)
 
-    w.i32(len(p.lineinfo))
+    if ch.line_mode == 'bytes':
+        w.i32(len(p.lineinfo))
+    else:
+        w.i32(len(p.lineinfo) // 4)
     w.raw(p.lineinfo)
 
     w.i32(len(p.locvars))
     for vname, spc, epc in p.locvars:
-        _write_string(w, vname)
+        _write_string(w, vname, ch.str_mode)
         w.i32(spc)
         w.i32(epc)
 
     w.i32(len(p.upvalue_names))
     for un in p.upvalue_names:
-        _write_string(w, un)
+        _write_string(w, un, ch.str_mode)
 
 
-def _parse_with(data):
+def _parse_config(data, int_sz, num_sz, str_mode, line_mode):
     r = _Reader(data)
-    sig = r.read(4)
-    if sig != b'\x1bLua':
+    if r.read(4) != b'\x1bLua':
         raise ValueError('not Lua bytecode')
-    version = r.u8()
-    if version != 0x53:
-        raise ValueError(f'unsupported Lua version {version:#x} (need 0x53)')
+    ver = r.u8()
+    if ver != 0x53:
+        raise ValueError(f'bad version {ver:#x}')
     fmt = r.u8()
     luac_data = r.read(6)
-    int_size = r.u8()
-    sizet_size = r.u8()
-    inst_size = r.u8()
-    lua_int_size = r.u8()
-    lua_num_size = r.u8()
-    r.sizet_size = sizet_size
-    r.lua_int_size = lua_int_size
-    r.lua_num_size = lua_num_size
+    inst_sz = r.u8()
+    r.u8()  # header int size byte
+    r.u8()  # header num size byte
 
     ch = Chunk()
-    ch.version = version
+    ch.version = ver
     ch.format = fmt
     ch.luac_data = luac_data
-    ch.int_size = int_size
-    ch.sizet_size = sizet_size
-    ch.inst_size = inst_size
-    ch.lua_int_size = lua_int_size
-    ch.lua_num_size = lua_num_size
+    ch.inst_size = inst_sz
+    ch.int_sz = int_sz
+    ch.num_sz = num_sz
+    ch.str_mode = str_mode
+    ch.line_mode = line_mode
 
-    if lua_int_size == 8:
-        ch.luac_int = struct.unpack('<q', r.read(8))[0]
-    else:
-        ch.luac_int = struct.unpack('<i', r.read(4))[0]
-
-    if lua_num_size == 8:
-        ch.luac_num = struct.unpack('<d', r.read(8))[0]
-    else:
-        ch.luac_num = struct.unpack('<f', r.read(4))[0]
-
-    ch.main = _read_proto(r)
-    ch._end_pos = r.pos
-    return ch
+    ch.luac_int = r.read_int(int_sz)
+    ch.luac_num = r.read_num(num_sz)
+    ch.main = _read_proto(r, ch)
+    return ch, r.pos
 
 
 def parse(data: bytes) -> Chunk:
-    if len(data) < 25 or data[:4] != b'\x1bLua':
+    if len(data) < 31 or data[:4] != b'\x1bLua':
         raise ValueError('not Lua bytecode')
     if data[4] != 0x53:
-        raise ValueError(f'unsupported Lua version {data[4]:#x} (need 0x53)')
-    return _parse_with(data)
+        raise ValueError(f'unsupported Lua version {data[4]:#x}')
+
+    combos = []
+    for int_sz in (8, 4):
+        for num_sz in (8, 4):
+            for str_mode in ('lua53', 'u32', 'u64', 'u8'):
+                for line_mode in ('bytes', 'i32'):
+                    combos.append((int_sz, num_sz, str_mode, line_mode))
+
+    best = None
+    best_consumed = -1
+    errs = []
+    for int_sz, num_sz, str_mode, line_mode in combos:
+        try:
+            ch, pos = _parse_config(data, int_sz, num_sz, str_mode, line_mode)
+            if pos == len(data):
+                return ch
+            if pos > best_consumed:
+                best_consumed = pos
+                best = ch
+        except Exception as e:
+            errs.append(f'{int_sz}/{num_sz}/{str_mode}/{line_mode}: {e}')
+
+    if best is not None and best_consumed >= len(data) - 8:
+        return best
+    raise ValueError('parse failed: ' + ' | '.join(errs[:6]))
 
 
 def dump(ch: Chunk) -> bytes:
@@ -375,20 +415,12 @@ def dump(ch: Chunk) -> bytes:
     w.u8(ch.version)
     w.u8(ch.format)
     w.raw(ch.luac_data)
-    w.u8(ch.int_size)
-    w.u8(ch.sizet_size)
     w.u8(ch.inst_size)
-    w.u8(ch.lua_int_size)
-    w.u8(ch.lua_num_size)
-    if ch.lua_int_size == 8:
-        w.raw(struct.pack('<q', ch.luac_int))
-    else:
-        w.raw(struct.pack('<i', ch.luac_int))
-    if ch.lua_num_size == 8:
-        w.raw(struct.pack('<d', ch.luac_num))
-    else:
-        w.raw(struct.pack('<f', ch.luac_num))
-    _write_proto(w, ch.main)
+    w.u8(ch.int_sz)
+    w.u8(ch.num_sz)
+    w.write_int(ch.luac_int, ch.int_sz)
+    w.write_num(ch.luac_num, ch.num_sz)
+    _write_proto(w, ch.main, ch)
     return bytes(w.buf)
 
 
