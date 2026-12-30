@@ -1,6 +1,8 @@
 import io
 import os
+import subprocess
 import tempfile
+import urllib.parse
 import zipfile
 from pathlib import Path, PurePath
 from flask import Flask, request, send_file, jsonify
@@ -10,7 +12,10 @@ from lib.pak_ops import (
     strip_encryption, set_password, inject_files,
     build_new_pak, extract_entry,
 )
-from lib.lua_ops import is_bytecode, decompile, compile_source, auto_strip
+from lib.lua_ops import (
+    is_bytecode, decompile, disassemble, compile_source,
+    strip_key_checks, auto_strip, UNLUAC_JAR, LUAC_BIN,
+)
 
 app = Flask(__name__)
 
@@ -41,13 +46,29 @@ def serve_index():
     return send_file(str(p), mimetype='text/html')
 
 
+@app.route('/api/health')
+def health():
+    info = {
+        'unluac_exists': os.path.exists(UNLUAC_JAR),
+        'unluac_size': os.path.getsize(UNLUAC_JAR) if os.path.exists(UNLUAC_JAR) else 0,
+        'luac_exists': os.path.exists(LUAC_BIN),
+    }
+    if info['unluac_exists']:
+        try:
+            r = subprocess.run(['java', '-jar', UNLUAC_JAR],
+                               capture_output=True, timeout=20)
+            info['unluac_rc'] = r.returncode
+            info['unluac_head'] = (r.stdout + r.stderr).decode('utf-8', errors='replace')[:300]
+        except Exception as e:
+            info['unluac_error'] = str(e)
+    return jsonify(info)
+
+
 def _save(f, d):
     p = os.path.join(d, f.filename)
     f.save(p)
     return p
 
-
-# -------- PAK endpoints (unchanged) --------
 
 @app.route('/api/info', methods=['POST'])
 def api_info():
@@ -219,11 +240,8 @@ def api_new_pak():
                          mimetype='application/octet-stream')
 
 
-# -------- NEW: Lua endpoints --------
-
 @app.route('/api/lua/decompile', methods=['POST'])
 def api_lua_decompile():
-    """Upload .lua bytecode -> get source text."""
     f = request.files.get('file')
     if not f:
         return jsonify(error='no file'), 400
@@ -238,9 +256,23 @@ def api_lua_decompile():
     return jsonify({'source': src, 'was_bytecode': True})
 
 
+@app.route('/api/lua/disasm', methods=['POST'])
+def api_lua_disasm():
+    f = request.files.get('file')
+    if not f:
+        return jsonify(error='no file'), 400
+    data = f.read()
+    if not is_bytecode(data):
+        return jsonify({'text': 'Not bytecode'})
+    try:
+        text = disassemble(data)
+    except Exception as e:
+        return jsonify(error=str(e)), 400
+    return jsonify({'text': text})
+
+
 @app.route('/api/lua/compile', methods=['POST'])
 def api_lua_compile():
-    """Upload source text -> download bytecode."""
     src = request.form.get('source', '')
     if not src:
         return jsonify(error='no source'), 400
@@ -256,29 +288,20 @@ def api_lua_compile():
 
 @app.route('/api/lua/auto-strip', methods=['POST'])
 def api_lua_auto_strip():
-    """
-    Upload .lua (source or bytecode) -> get bytecode with key checks removed.
-    Response headers expose the number of replacements and whether it was compiled.
-    """
     f = request.files.get('file')
     if not f:
         return jsonify(error='no file'), 400
     data = f.read()
     was_bc = is_bytecode(data)
-
-    if was_bc:
-        try:
-            new_bc, n, src_after = auto_strip(data)
-        except Exception as e:
-            return jsonify(error=str(e)), 400
-    else:
-        src = data.decode('utf-8', errors='replace')
-        src_after, n = __import__('lib.lua_ops', fromlist=['strip_key_checks']).strip_key_checks(src)
-        try:
-            new_bc = compile_source(src_after)
-        except Exception as e:
-            return jsonify(error=str(e)), 400
-
+    try:
+        if was_bc:
+            new_bc, n, _ = auto_strip(data)
+        else:
+            src = data.decode('utf-8', errors='replace')
+            src2, n = strip_key_checks(src)
+            new_bc = compile_source(src2)
+    except Exception as e:
+        return jsonify(error=str(e)), 400
     resp = send_file(io.BytesIO(new_bc),
                      mimetype='application/octet-stream',
                      download_name='stripped.lua',
@@ -290,18 +313,6 @@ def api_lua_auto_strip():
 
 @app.route('/api/pak/auto-strip', methods=['POST'])
 def api_pak_auto_strip():
-    """
-    THE ONE-CLICK SOLUTION.
-
-    Upload the original PAK. Server:
-      1. extracts every Lua entry,
-      2. decompiles bytecode Lua files,
-      3. strips key checks,
-      4. recompiles with luac5.3 -s,
-      5. repacks PAK preserving each entry's original compression and encryption.
-
-    Returns the ready-to-drop PAK.
-    """
     f = request.files.get('file')
     if not f:
         return jsonify(error='no file'), 400
@@ -316,9 +327,9 @@ def api_pak_auto_strip():
         content_dir = os.path.join(d, 'content')
         os.makedirs(content_dir)
 
-        report = []
-        lua_modified = 0
         lua_total = 0
+        lua_modified = 0
+        errors = []
 
         for dp, fl in pak._index.items():
             dp_s = str(dp).replace('\\', '/')
@@ -334,55 +345,42 @@ def api_pak_auto_strip():
                 try:
                     plain = extract_entry(pak, e, PurePath(name))
                 except Exception as ex:
-                    report.append({'path': full, 'status': 'extract_failed',
-                                   'detail': str(ex)})
+                    errors.append(f'{full}: extract {ex}')
                     continue
 
                 if name.lower().endswith('.lua'):
                     lua_total += 1
                     try:
                         if is_bytecode(plain):
-                            new_bc, n, src_after = auto_strip(plain)
-                            with open(out_path, 'wb') as wf:
-                                wf.write(new_bc)
-                            if n > 0:
-                                lua_modified += 1
-                            report.append({'path': full, 'status': 'stripped',
-                                           'replacements': n,
-                                           'was_bytecode': True})
+                            new_bc, n, _ = auto_strip(plain)
                         else:
                             src_text = plain.decode('utf-8', errors='replace')
-                            from lib.lua_ops import strip_key_checks
-                            src_after, n = strip_key_checks(src_text)
-                            new_bc = compile_source(src_after)
-                            with open(out_path, 'wb') as wf:
-                                wf.write(new_bc)
-                            if n > 0:
-                                lua_modified += 1
-                            report.append({'path': full, 'status': 'stripped',
-                                           'replacements': n,
-                                           'was_bytecode': False})
+                            src2, n = strip_key_checks(src_text)
+                            new_bc = compile_source(src2)
+                        with open(out_path, 'wb') as wf:
+                            wf.write(new_bc)
+                        if n > 0:
+                            lua_modified += 1
                     except Exception as ex:
-                        # fall back: keep original bytes
                         with open(out_path, 'wb') as wf:
                             wf.write(plain)
-                        report.append({'path': full, 'status': 'lua_failed',
-                                       'detail': str(ex)})
+                        errors.append(f'{full}: {ex}')
                 else:
                     with open(out_path, 'wb') as wf:
                         wf.write(plain)
-                    report.append({'path': full, 'status': 'kept'})
 
         dst = os.path.join(d, 'stripped_' + f.filename)
         try:
             inject_files(src, content_dir, dst)
         except Exception as e:
-            return jsonify(error=f'inject failed: {e}',
-                           report=report), 400
+            return jsonify(error=f'inject failed: {e}', errors=errors), 400
 
         resp = send_file(dst, as_attachment=True,
                          download_name=f.filename,
                          mimetype='application/octet-stream')
         resp.headers['X-Lua-Total'] = str(lua_total)
         resp.headers['X-Lua-Modified'] = str(lua_modified)
+        resp.headers['X-Lua-Errors'] = str(len(errors))
+        if errors:
+            resp.headers['X-First-Error'] = urllib.parse.quote(errors[0][:240])
         return resp
