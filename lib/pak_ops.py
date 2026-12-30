@@ -159,7 +159,7 @@ def _write_index_and_footer(pak, out_buf, mp_str, new_files, new_dirs):
     # index_encrypted = 0
     footer[-45] = ks[3] & 255
 
-    # zero RSA blobs (v8+): packed_key(256) + packed_iv(256) + packed_index_hash(256)
+    # zero RSA blobs (v8+)
     if version >= 8:
         packed_start = 32 if version >= 7 else 0
         footer[packed_start:packed_start + 768] = b'\x00' * 768
@@ -220,6 +220,10 @@ def _copy_entry(entry, pak, out_buf: bytearray):
             new_blks.append(nb)
         ne.compressed_blocks = new_blks
         ne.offset = new_blks[0].start if new_blks else len(out_buf)
+    else:
+        read_sz = entry.size
+        ne.offset = len(out_buf)
+        out_buf += bytes(pak._file_content[entry.offset:entry.offset + read_sz])
     return ne
 
 
@@ -294,7 +298,6 @@ def inject_files(pak_path: str, files_dir: str, out_path: str) -> int:
                 new_entries.append(ne)
                 new_items.append((name, len(new_entries) - 1))
             else:
-                # broken entry: keep index slot pointing to a zero-entry
                 ne = _make_entry(b'', name, dp, out_buf, mp_str, 0)
                 new_entries.append(ne)
                 new_items.append((name, len(new_entries) - 1))
