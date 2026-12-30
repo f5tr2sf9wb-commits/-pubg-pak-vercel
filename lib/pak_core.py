@@ -1,25 +1,23 @@
 # lib/pak_core.py
 import itertools as it
 import math
-import struct
 import os
+import struct
 import zlib
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path, PurePath
 from typing import List
 
+import gmalg
 from Crypto.Cipher import AES
 from Crypto.Cipher.AES import MODE_CBC
 from Crypto.Hash import SHA1
-from Crypto.Util.Padding import unpad, pad
-from zstandard import ZstdDecompressor, ZstdCompressionDict, DICT_TYPE_AUTO, ZstdCompressor
+from Crypto.Util.Padding import unpad
+from zstandard import ZstdDecompressor, ZstdCompressionDict, DICT_TYPE_AUTO
 
 ZUC_KEY = bytes.fromhex('01010101010101010101010101010101')
 ZUC_IV = bytes.fromhex('FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF')
-
-# === PASTE THE LINE PRINTED BY tools/gen_zuc.py HERE ===
-ZUC_KEYSTREAM: List[int] = []
 
 RSA_MOD_1 = bytes.fromhex('CBE8B9F2504050EF9831B719E9A6249A6D238505ADE909BDE78C180DED6072A0C3347B8AF4780E1F212D952D82D4BF7F233C1ECA499E1F9D9A85B4FAD759F54BABC1666C5DE411EA9E4B2374425DD6C6F54333BBC8F2610FE6063E4D0D6C21A671A8F7C3740555E5DC06D4E1691C456DB4116C0C012BF7B206E8311AAAEC689952BF804EF638F09D5822B4117B114208F14DEB459E80CB770E5B0D7978E21F5E6CED4999D3583108221A7AB28B960277ADB5690A332784019D9C195BE4EA9EA0A09459010F236465DE0D59C3EF7324E954E1118D93EE19F299760C2CDB963CE87973EA5ECC9BBE81C27D4C7C8572AC07E9BCEAC9BD72AB7A56A3C0AD736ABCE4')
 RSA_MOD_2 = bytes.fromhex('7F58E8A39A4DA4E87357DDD650EAA16D3B5CE95B213D1030A662566444796A78A84AE9AC3DBFFDE7F41094896696835DAF13B89E6EC2B84963B1B1BAF7151DA245C3FBFAE2A6AE18B2684D03F9229DE2C91440F2A3A3BCDE1E5680C16722A88039C73560D5D43F4B6562C2EEA5B1D926D86B51108A2643C70FB74D6442CE3A08339B8FD8F660AE88129B7AB8C46F2FA58124485CCCB1E987B05A6DA65A01858ED3F89905449AE42BB07290FCB9994BF22E26610BCABB9804783A3B9587917F3D97316EDDA15C5E13F79066407B55A93B291B68A4AC42A98D6E35FED84B14A792D154E62028DDAD20FC301951E5924BE9AD62FB719DD94CC30CAB871BEC4377A8')
@@ -172,8 +170,6 @@ class SM4:
             SM4._T_TABLES = SM4._make_t_tables()
 
     def encrypt(self, block: bytes) -> bytes:
-        if len(block) != self.block_length():
-            raise ValueError(f'Block must be {self.block_length()} bytes')
         RK = self._rkey
         X0 = int.from_bytes(block[0:4], 'big')
         X1 = int.from_bytes(block[4:8], 'big')
@@ -193,8 +189,6 @@ class SM4:
         return bytes(B)
 
     def decrypt(self, block: bytes) -> bytes:
-        if len(block) != self.block_length():
-            raise ValueError(f'Block must be {self.block_length()} bytes')
         RK = self._rkey
         X0 = int.from_bytes(block[0:4], 'big')
         X1 = int.from_bytes(block[4:8], 'big')
@@ -267,7 +261,6 @@ class SM4:
 class Misc:
     @staticmethod
     def pad_to_n(data: bytes, n: int) -> bytes:
-        assert n > 0
         padding = n - len(data) % n
         return data if padding == n else data + b'\x00' * padding
 
@@ -290,14 +283,8 @@ class Reader:
     def u8(self, move_cursor=True):
         return self.unpack('<Q', move_cursor=move_cursor)[0]
 
-    def i1(self, move_cursor=True):
-        return self.unpack('b', move_cursor=move_cursor)[0]
-
     def i4(self, move_cursor=True):
         return self.unpack('<i', move_cursor=move_cursor)[0]
-
-    def i8(self, move_cursor=True):
-        return self.unpack('<q', move_cursor=move_cursor)[0]
 
     def s(self, n: int, move_cursor=True):
         return self.unpack(f'{n}s', move_cursor=move_cursor)[0]
@@ -312,37 +299,35 @@ class Reader:
         length = self.i4(move_cursor=move_cursor)
         if length == 0:
             return str()
-        assert length > 0
         offset = 0 if move_cursor else 4
         return self.unpack(f'{length}s', offset=offset, move_cursor=move_cursor)[0].rstrip(b'\x00').decode(errors='ignore')
 
 
 class PakInfo:
     def __init__(self, buffer, keystream: List[int]):
-        def decrypt_index_encrypted(x):
+        def d_enc(x):
             return (x ^ keystream[3]) & 255
 
-        def decrypt_magic(x):
+        def d_magic(x):
             return x ^ keystream[2]
 
-        def decrypt_index_hash(x):
+        def d_hash(x):
             key = struct.pack('<5I', *keystream[4:][:5])
-            assert len(x) == len(key)
             return bytes((a ^ b for a, b in zip(x, key)))
 
-        def decrypt_index_size(x):
+        def d_size(x):
             return x ^ (keystream[10] << 32 | keystream[11])
 
-        def decrypt_index_offset(x):
+        def d_off(x):
             return x ^ (keystream[0] << 32 | keystream[1])
 
-        reader = Reader(buffer[-PakInfo._mem_size((-1)):])
-        self.index_encrypted = decrypt_index_encrypted(reader.u1()) == 1
-        self.magic = decrypt_magic(reader.u4())
+        reader = Reader(buffer[-PakInfo._mem_size(-1):])
+        self.index_encrypted = d_enc(reader.u1()) == 1
+        self.magic = d_magic(reader.u4())
         self.version = reader.u4()
-        self.index_hash = decrypt_index_hash(reader.s(20)) if self.version >= 6 else bytes()
-        self.index_size = decrypt_index_size(reader.u8())
-        self.index_offset = decrypt_index_offset(reader.u8())
+        self.index_hash = d_hash(reader.s(20)) if self.version >= 6 else bytes()
+        self.index_size = d_size(reader.u8())
+        self.index_offset = d_off(reader.u8())
         if self.version <= 3:
             self.index_encrypted = False
 
@@ -353,25 +338,24 @@ class PakInfo:
 
 class TencentPakInfo(PakInfo):
     def __init__(self, buffer, keystream: List[int]):
-        def decrypt_unk(x):
+        def d_unk(x):
             key = struct.pack('<8I', *keystream[7:][:8])
-            assert len(x) == len(key)
             return bytes((a ^ b for a, b in zip(x, key)))
 
-        def decrypt_stem_hash(x):
+        def d_stem(x):
             return x ^ keystream[8]
 
-        def decrypt_unk_hash(x):
+        def d_unk2(x):
             return x ^ keystream[9]
 
         super().__init__(buffer, keystream)
         reader = Reader(buffer[-TencentPakInfo._mem_size(self.version):])
-        self.unk1 = decrypt_unk(reader.s(32)) if self.version >= 7 else bytes()
+        self.unk1 = d_unk(reader.s(32)) if self.version >= 7 else bytes()
         self.packed_key = reader.s(256) if self.version >= 8 else bytes()
         self.packed_iv = reader.s(256) if self.version >= 8 else bytes()
         self.packed_index_hash = reader.s(256) if self.version >= 8 else bytes()
-        self.stem_hash = decrypt_stem_hash(reader.u4()) if self.version >= 9 else 0
-        self.unk2 = decrypt_unk_hash(reader.u4()) if self.version >= 9 else 0
+        self.stem_hash = d_stem(reader.u4()) if self.version >= 9 else 0
+        self.unk2 = d_unk2(reader.u4()) if self.version >= 9 else 0
         self.content_org_hash = reader.s(20) if self.version >= 12 else bytes()
 
     @staticmethod
@@ -432,12 +416,8 @@ class PakCrypto:
 
     @staticmethod
     def zuc_keystream() -> List[int]:
-        if len(ZUC_KEYSTREAM) >= 16:
-            return list(ZUC_KEYSTREAM[:16])
-        raise RuntimeError(
-            "ZUC_KEYSTREAM is empty. Run tools/gen_zuc.py locally "
-            "(pip install gmalg) and paste the printed list into lib/pak_core.py"
-        )
+        zuc = gmalg.ZUC(ZUC_KEY, ZUC_IV)
+        return [struct.unpack('>I', zuc.generate())[0] for _ in range(16)]
 
     @staticmethod
     def _xorxor(buffer, x):
@@ -446,7 +426,7 @@ class PakCrypto:
     @staticmethod
     def _hashhash(buffer, n: int) -> bytes:
         result = bytes()
-        for i in range(math.ceil(n / SHA1.digest_size)):
+        for _ in range(math.ceil(n / SHA1.digest_size)):
             result += SHA1.new(buffer).digest()
         if len(result) >= n:
             return result[:n]
@@ -503,12 +483,11 @@ class PakCrypto:
         part1 = file_path.stem.lower()
         if encryption_method == EM_SM4_2:
             secret = SM4_SECRET_2
+        elif encryption_method == EM_SM4_4:
+            secret = SM4_SECRET_4
         else:
-            if encryption_method == EM_SM4_4:
-                secret = SM4_SECRET_4
-            else:
-                index = (encryption_method - EM_SM4_NEW_BASE) % len(SM4_SECRET_NEW)
-                secret = f'{SM4_SECRET_NEW[index]}{encryption_method}'
+            index = (encryption_method - EM_SM4_NEW_BASE) % len(SM4_SECRET_NEW)
+            secret = f'{SM4_SECRET_NEW[index]}{encryption_method}'
         return SHA1.new(str(part1 + secret).encode()).digest()[:SM4.key_length()]
 
     @staticmethod
@@ -518,7 +497,6 @@ class PakCrypto:
 
     @staticmethod
     def _decrypt_sm4(ciphertext, file_path, encryption_method) -> bytes:
-        assert len(ciphertext) % SM4.block_length() == 0
         key = PakCrypto._derive_sm4_key(file_path, encryption_method)
         return PakCrypto._sm4_context_for_key(key).decrypt_bulk(ciphertext)
 
@@ -527,7 +505,6 @@ class PakCrypto:
         if pak_info.version > 7:
             key = PakCrypto.rsa_extract(pak_info.packed_key, RSA_MOD_1)
             iv = PakCrypto.rsa_extract(pak_info.packed_iv, RSA_MOD_1)
-            assert len(key) == 32 and len(iv) == 32
             aes = AES.new(key, MODE_CBC, iv[:16])
             return unpad(aes.decrypt(ciphertext), AES.block_size)
         return bytes(PakCrypto._decrypt_simple1(ciphertext))
@@ -580,15 +557,10 @@ class PakCrypto:
 
 
 class PakCompression:
-
     @staticmethod
     @lru_cache(maxsize=33)
     def _zstd_decompressor(d):
         return ZstdDecompressor(d)
-
-    @staticmethod
-    def zstd_dictionary(d):
-        return ZstdCompressionDict(d, DICT_TYPE_AUTO)
 
     @staticmethod
     def decompress_block(block, dict, compression_method):
@@ -619,16 +591,7 @@ class TencentPakFile:
         self._index = {}
         ks = PakCrypto.zuc_keystream()
         self._pak_info = TencentPakInfo(self._file_content, ks)
-        self._verify_stem_hash()
         self._tencent_load_index()
-
-    def _verify_stem_hash(self):
-        if not self._is_od and self._pak_info.version >= 9:
-            try:
-                assert self._pak_info.stem_hash == zlib.crc32(self._file_path.stem.encode('utf-32le'))
-            except AssertionError:
-                if not self._silent:
-                    print("Warning: pak filename differs from original stem.")
 
     def _tencent_load_index(self):
         raw_index = bytes(self._file_content[self._pak_info.index_offset:][:self._pak_info.index_size])
@@ -657,7 +620,6 @@ class TencentPakFile:
                 return None
 
         candidates = []
-
         if self._pak_info.index_encrypted:
             d = _try_aes_decrypt(raw_index, RSA_MOD_1)
             if d:
@@ -669,7 +631,6 @@ class TencentPakFile:
                 candidates.append(PakCrypto._decrypt_simple1(raw_index))
             except Exception:
                 pass
-
         candidates.append(raw_index)
 
         for data in candidates:
@@ -681,7 +642,6 @@ class TencentPakFile:
                     return
             except Exception:
                 continue
-
         self._files = []
         self._index = {}
 
@@ -711,11 +671,9 @@ class TencentPakFile:
             _ = reader.u4()
             _ = reader.u4()
             dict_data = reader.s(dict_size)
-            if ZstdCompressionDict:
-                self._zstd_dict = ZstdCompressionDict(dict_data, DICT_TYPE_AUTO)
-        except Exception as e:
-            if not self._silent:
-                print(f"Dictionary Load Error: {e}")
+            self._zstd_dict = ZstdCompressionDict(dict_data, DICT_TYPE_AUTO)
+        except Exception:
+            pass
 
     def _load_index(self, index_data):
         if self._pak_info.version <= 10:
@@ -743,57 +701,3 @@ class TencentPakFile:
                     self._construct_zstd_dict(self._zstd_dict_entry)
                 continue
             self._index.update({PurePath(dir_path): e})
-
-    def _write_to_disk(self, file_path, entry):
-        encryption_method = entry.encryption_method
-        compression_method = entry.compression_method
-
-        file_path = Path(*[str(p).replace('\x00', '') for p in Path(file_path).parts])
-        parent_dir = file_path.parent
-        os.makedirs(to_long_path(parent_dir), exist_ok=True)
-
-        with open_long(file_path, 'wb') as file:
-            if compression_method == CM_NONE:
-                data = self._peek_content(entry.offset, entry.size, encryption_method)
-                if entry.encrypted:
-                    data = PakCrypto.decrypt_block(data, file_path, encryption_method)
-                file.write(data[:entry.uncompressed_size])
-                return
-
-            if not entry.compressed_blocks:
-                if entry.size:
-                    data = self._peek_content(entry.offset, entry.size, encryption_method)
-                    if entry.encrypted:
-                        data = PakCrypto.decrypt_block(data, file_path, encryption_method)
-                    data = PakCompression.decompress_block(data, self._zstd_dict, compression_method)
-                    file.write(data)
-                return
-
-            try:
-                for x in PakCrypto.generate_block_indices(len(entry.compressed_blocks), encryption_method):
-                    data = self._peek_block_content(entry.compressed_blocks[x], encryption_method)
-                    if entry.encrypted:
-                        data = PakCrypto.decrypt_block(data, file_path, encryption_method)
-                    data = PakCompression.decompress_block(data, self._zstd_dict, compression_method)
-                    file.write(data)
-            except Exception:
-                file.seek(0)
-                file.truncate()
-                raw = bytearray()
-                for blk in entry.compressed_blocks:
-                    raw += self._peek_block_content(blk, encryption_method)
-                file.write(raw)
-
-    def dump(self, out_path):
-        out_path = Path(out_path) / self._mount_point
-        out_path.mkdir(parents=True, exist_ok=True)
-        done = 0
-        for dir_path, dir_content in self._index.items():
-            cur = out_path / dir_path
-            cur.mkdir(parents=True, exist_ok=True)
-            for file_name, entry in dir_content.items():
-                if entry is None:
-                    continue
-                self._write_to_disk(cur / file_name, entry)
-                done += 1
-        return done
