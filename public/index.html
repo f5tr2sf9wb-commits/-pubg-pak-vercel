@@ -7,111 +7,55 @@
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body {
-  background: #0a0e1a;
-  color: #f0f0f5;
+  background: #0a0e1a; color: #f0f0f5;
   font-family: -apple-system, system-ui, sans-serif;
-  min-height: 100vh;
-  padding: 20px;
-  max-width: 700px;
-  margin: 0 auto;
+  min-height: 100vh; padding: 20px; max-width: 700px; margin: 0 auto;
 }
 h1 { color: #ec4899; font-size: 24px; margin-bottom: 4px; }
 .subtitle { color: #7c7c8a; font-size: 13px; margin-bottom: 24px; }
 .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
 .tab {
-  background: #1a1f2e;
-  color: #a0a0b0;
-  border: 1px solid #2a3142;
-  padding: 10px 16px;
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  background: #1a1f2e; color: #a0a0b0; border: 1px solid #2a3142;
+  padding: 10px 16px; border-radius: 8px; cursor: pointer;
+  font-size: 13px; font-weight: 500; display: inline-flex;
+  align-items: center; gap: 6px;
 }
 .tab:hover { border-color: #ec4899; }
 .tab.active { background: #ec4899; color: white; border-color: #ec4899; }
 .badge { font-size: 10px; padding: 2px 6px; border-radius: 4px; font-weight: 700; }
 .badge-new { background: #ec4899; color: white; }
 .tab.active .badge-new { background: #fff; color: #ec4899; }
-.badge-game { background: #10b981; color: white; }
-.panel {
-  background: #131820;
-  border: 1px solid #2a3142;
-  border-radius: 12px;
-  padding: 20px;
-}
-h2 { font-size: 16px; margin-bottom: 14px; color: #f0f0f5; }
+.panel { background: #131820; border: 1px solid #2a3142; border-radius: 12px; padding: 20px; }
+h2 { font-size: 16px; margin-bottom: 14px; }
 .hint { color: #a0a0b0; font-size: 13px; margin-bottom: 16px; line-height: 1.5; }
 label { display: block; font-size: 12px; color: #7c7c8a; margin-bottom: 6px; margin-top: 14px; }
 label:first-of-type { margin-top: 0; }
 .file-input {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  background: #0a0e1a;
-  border: 1px solid #2a3142;
-  border-radius: 8px;
-  padding: 8px 12px;
+  display: flex; align-items: center; gap: 10px;
+  background: #0a0e1a; border: 1px solid #2a3142; border-radius: 8px; padding: 8px 12px;
 }
 .file-input input[type="file"] { display: none; }
 .file-btn {
-  background: #f0f0f5;
-  color: #0a0e1a;
-  border: none;
-  padding: 6px 14px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
+  background: #f0f0f5; color: #0a0e1a; border: none; padding: 6px 14px;
+  border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer;
 }
 .file-name { color: #a0a0b0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .buttons { display: flex; gap: 10px; margin-top: 16px; }
-.btn {
-  padding: 10px 20px;
-  border-radius: 8px;
-  border: none;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-}
+.btn { padding: 10px 20px; border-radius: 8px; border: none; font-size: 14px; font-weight: 600; cursor: pointer; }
 .btn-primary { background: #ec4899; color: white; }
 .btn-primary:hover { background: #d63884; }
 .btn-secondary { background: #1a1f2e; color: #a0a0b0; border: 1px solid #2a3142; }
 .btn-secondary:hover { border-color: #ec4899; color: #f0f0f5; }
 pre {
-  background: #0a0e1a;
-  border: 1px solid #2a3142;
-  border-radius: 8px;
-  padding: 16px;
-  margin-top: 16px;
-  font-family: 'Menlo', 'Monaco', monospace;
-  font-size: 12px;
-  color: #a0a0b0;
-  overflow-x: auto;
-  white-space: pre;
-  max-height: 500px;
-  overflow-y: auto;
-  min-height: 40px;
+  background: #0a0e1a; border: 1px solid #2a3142; border-radius: 8px;
+  padding: 16px; margin-top: 16px; font-family: Menlo, Monaco, monospace;
+  font-size: 12px; color: #a0a0b0; overflow: auto; white-space: pre; max-height: 500px; min-height: 40px;
 }
 select {
-  background: #0a0e1a;
-  color: #f0f0f5;
-  border: 1px solid #2a3142;
-  border-radius: 8px;
-  padding: 10px 12px;
-  font-size: 14px;
-  width: 100%;
+  background: #0a0e1a; color: #f0f0f5; border: 1px solid #2a3142;
+  border-radius: 8px; padding: 10px 12px; font-size: 14px; width: 100%;
 }
-.footer {
-  text-align: center;
-  color: #7c7c8a;
-  font-size: 11px;
-  margin-top: 24px;
-  padding-top: 16px;
-}
+.footer { text-align: center; color: #7c7c8a; font-size: 11px; margin-top: 24px; padding-top: 16px; }
 </style>
 </head>
 <body>
@@ -200,7 +144,7 @@ select {
 
 <div class="panel" id="panel-inject" style="display:none">
   <h2>Inject Files</h2>
-  <p class="hint">Upload target PAK + ZIP of files. Matching filenames are replaced; new ones are added. Original encryption methods are preserved.</p>
+  <p class="hint">Upload target PAK + ZIP of files. Matching paths are replaced; new ones are added. Original encryption methods are preserved.</p>
   <label>Target PAK / OBB</label>
   <div class="file-input">
     <button class="file-btn" onclick="document.getElementById('inj-file').click()">Choose File</button>
