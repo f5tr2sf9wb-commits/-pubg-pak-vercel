@@ -1,6 +1,5 @@
 import io
 import os
-import subprocess
 import tempfile
 import urllib.parse
 import zipfile
@@ -13,9 +12,9 @@ from lib.pak_ops import (
     build_new_pak, extract_entry,
 )
 from lib.lua_ops import (
-    is_bytecode, decompile, disassemble, compile_source,
-    strip_key_checks, auto_strip, UNLUAC_JAR, LUAC_BIN,
+    is_bytecode, decompile, disassemble, auto_strip_bytecode, strip_key_checks
 )
+from lib import lua53
 
 app = Flask(__name__)
 
@@ -48,20 +47,11 @@ def serve_index():
 
 @app.route('/api/health')
 def health():
-    info = {
-        'unluac_exists': os.path.exists(UNLUAC_JAR),
-        'unluac_size': os.path.getsize(UNLUAC_JAR) if os.path.exists(UNLUAC_JAR) else 0,
-        'luac_exists': os.path.exists(LUAC_BIN),
-    }
-    if info['unluac_exists']:
-        try:
-            r = subprocess.run(['java', '-jar', UNLUAC_JAR],
-                               capture_output=True, timeout=20)
-            info['unluac_rc'] = r.returncode
-            info['unluac_head'] = (r.stdout + r.stderr).decode('utf-8', errors='replace')[:300]
-        except Exception as e:
-            info['unluac_error'] = str(e)
-    return jsonify(info)
+    return jsonify({
+        'lua53_parser': True,
+        'pure_python': True,
+        'unluac_needed': False,
+    })
 
 
 def _save(f, d):
@@ -250,10 +240,21 @@ def api_lua_decompile():
         return jsonify({'source': data.decode('utf-8', errors='replace'),
                         'was_bytecode': False})
     try:
-        src = decompile(data)
+        dis = decompile(data)
+        ch = lua53.parse(data)
+        protos = lua53.flatten_protos(ch.main)
+        strings = []
+        for p in protos:
+            strings.extend(lua53.proto_strings(p))
+        strings = sorted(set(strings))
     except Exception as e:
         return jsonify(error=str(e)), 400
-    return jsonify({'source': src, 'was_bytecode': True})
+    return jsonify({
+        'source': dis,
+        'was_bytecode': True,
+        'proto_count': len(protos),
+        'strings': strings,
+    })
 
 
 @app.route('/api/lua/disasm', methods=['POST'])
@@ -263,27 +264,23 @@ def api_lua_disasm():
         return jsonify(error='no file'), 400
     data = f.read()
     if not is_bytecode(data):
-        return jsonify({'text': 'Not bytecode'})
+        return jsonify({'text': data.decode('utf-8', errors='replace'),
+                        'was_bytecode': False})
     try:
         text = disassemble(data)
+        ch = lua53.parse(data)
+        protos = lua53.flatten_protos(ch.main)
+        strings = []
+        for p in protos:
+            strings.extend(lua53.proto_strings(p))
     except Exception as e:
         return jsonify(error=str(e)), 400
-    return jsonify({'text': text})
-
-
-@app.route('/api/lua/compile', methods=['POST'])
-def api_lua_compile():
-    src = request.form.get('source', '')
-    if not src:
-        return jsonify(error='no source'), 400
-    try:
-        bc = compile_source(src)
-    except Exception as e:
-        return jsonify(error=str(e)), 400
-    return send_file(io.BytesIO(bc),
-                     mimetype='application/octet-stream',
-                     download_name='compiled.lua',
-                     as_attachment=True)
+    return jsonify({
+        'text': text,
+        'was_bytecode': True,
+        'proto_count': len(protos),
+        'strings': sorted(set(strings)),
+    })
 
 
 @app.route('/api/lua/auto-strip', methods=['POST'])
@@ -295,11 +292,11 @@ def api_lua_auto_strip():
     was_bc = is_bytecode(data)
     try:
         if was_bc:
-            new_bc, n, _ = auto_strip(data)
+            new_bc, n, details = auto_strip_bytecode(data)
         else:
             src = data.decode('utf-8', errors='replace')
             src2, n = strip_key_checks(src)
-            new_bc = compile_source(src2)
+            new_bc = src2.encode('utf-8', errors='replace')
     except Exception as e:
         return jsonify(error=str(e)), 400
     resp = send_file(io.BytesIO(new_bc),
@@ -330,6 +327,7 @@ def api_pak_auto_strip():
         lua_total = 0
         lua_modified = 0
         errors = []
+        details_all = []
 
         for dp, fl in pak._index.items():
             dp_s = str(dp).replace('\\', '/')
@@ -352,15 +350,19 @@ def api_pak_auto_strip():
                     lua_total += 1
                     try:
                         if is_bytecode(plain):
-                            new_bc, n, _ = auto_strip(plain)
+                            new_bc, n, det = auto_strip_bytecode(plain)
+                            with open(out_path, 'wb') as wf:
+                                wf.write(new_bc)
+                            if n > 0:
+                                lua_modified += 1
+                            details_all.append(f'{name}: {n} patches: ' + '; '.join(det[:5]))
                         else:
                             src_text = plain.decode('utf-8', errors='replace')
                             src2, n = strip_key_checks(src_text)
-                            new_bc = compile_source(src2)
-                        with open(out_path, 'wb') as wf:
-                            wf.write(new_bc)
-                        if n > 0:
-                            lua_modified += 1
+                            with open(out_path, 'wb') as wf:
+                                wf.write(src2.encode('utf-8'))
+                            if n > 0:
+                                lua_modified += 1
                     except Exception as ex:
                         with open(out_path, 'wb') as wf:
                             wf.write(plain)
@@ -383,4 +385,6 @@ def api_pak_auto_strip():
         resp.headers['X-Lua-Errors'] = str(len(errors))
         if errors:
             resp.headers['X-First-Error'] = urllib.parse.quote(errors[0][:240])
+        if details_all:
+            resp.headers['X-Details'] = urllib.parse.quote(' | '.join(details_all)[:400])
         return resp
