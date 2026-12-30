@@ -1,785 +1,317 @@
-import struct, zlib, math, re, copy as _cp
+# lib/pak_ops.py
+import os
+import struct
 from pathlib import PurePath
-from functools import lru_cache
-from typing import Dict, List, Optional, Tuple
-
-try:
-    import gmalg
-except ImportError:
-    gmalg = None
-
-from Crypto.Cipher import AES
-from Crypto.Cipher.AES import MODE_CBC
 from Crypto.Hash import SHA1
-from Crypto.Util.Padding import unpad
 
-try:
-    from zstandard import ZstdDecompressor, ZstdCompressionDict, DICT_TYPE_AUTO, ZstdCompressor
-except ImportError:
-    ZstdDecompressor = ZstdCompressionDict = ZstdCompressor = None
-    DICT_TYPE_AUTO = None
-
-ZUC_KEY = bytes.fromhex('01010101010101010101010101010101')
-ZUC_IV  = bytes.fromhex('FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF')
-
-RSA_MOD_1 = bytes.fromhex(
-    'CBE8B9F2504050EF9831B719E9A6249A6D238505ADE909BDE78C180DED6072A0'
-    'C3347B8AF4780E1F212D952D82D4BF7F233C1ECA499E1F9D9A85B4FAD759F54B'
-    'ABC1666C5DE411EA9E4B2374425DD6C6F54333BBC8F2610FE6063E4D0D6C21A6'
-    '71A8F7C3740555E5DC06D4E1691C456DB4116C0C012BF7B206E8311AAAEC6899'
-    '52BF804EF638F09D5822B4117B114208F14DEB459E80CB770E5B0D7978E21F5E'
-    '6CED4999D3583108221A7AB28B960277ADB5690A332784019D9C195BE4EA9EA0'
-    'A09459010F236465DE0D59C3EF7324E954E1118D93EE19F299760C2CDB963CE8'
-    '7973EA5ECC9BBE81C27D4C7C8572AC07E9BCEAC9BD72AB7A56A3C0AD736ABCE4')
-
-RSA_MOD_2 = bytes.fromhex(
-    '7F58E8A39A4DA4E87357DDD650EAA16D3B5CE95B213D1030A662566444796A78'
-    'A84AE9AC3DBFFDE7F41094896696835DAF13B89E6EC2B84963B1B1BAF7151DA2'
-    '45C3FBFAE2A6AE18B2684D03F9229DE2C91440F2A3A3BCDE1E5680C16722A880'
-    '39C73560D5D43F4B6562C2EEA5B1D926D86B51108A2643C70FB74D6442CE3A08'
-    '339B8FD8F660AE88129B7AB8C46F2FA58124485CCCB1E987B05A6DA65A01858E'
-    'D3F89905449AE42BB07290FCB9994BF22E26610BCABB9804783A3B9587917F3D'
-    '97316EDDA15C5E13F79066407B55A93B291B68A4AC42A98D6E35FED84B14A792'
-    'D154E62028DDAD20FC301951E5924BE9AD62FB719DD94CC30CAB871BEC4377A8')
-
-SIMPLE1_DECRYPT_KEY = 121
-SIMPLE2_DECRYPT_KEY = bytes.fromhex('E55B4ED1')
-SM4_SECRET_4 = 'eb691efea914241317a8'
-SM4_SECRET_2 = 'Q0hVTKey$as*1ZFlQCiA'
-SM4_SECRET_NEW = [
-    'xG2qW5lP7lV2iN5fN5pG','xT1cJ6dL5wC0kK1rB4dK','qC4jS5bZ6fL5xE6nD4zA',
-    'gD4jQ2aL3bS3lC3xT0iW','xU1yQ8wE9zY3gZ3bT5aE','uQ3cO2dX7xY4xU7gH7iS',
-    'gW1fR0jK6wQ4oN0oK1kZ','aJ4pV7iZ7pU4wP2aC2cZ','cX6jT3cM2oT3vK0kJ1qN',
-    'iT2vS0cS6yT6cZ1sE1lO','hM1pH9iY8wM9hT4lN5uJ','kG6bC8jK0fL0dE4sH4mL',
-    'dB6lB3vE0eZ8wM8rI0aC','tP7sP7nI9rA2vQ4cV5yQ','aT0cL1yN4pT3sZ7eM2vY',
-    'uV6fU8fC9zN3mP5dH8mN','rT6aQ6oZ1yM0gO5tO1aN','jU5bH7lQ0fM9hK2kI0oF',
-    'iQ0eM0mJ7uT0kV6kL5zY','rG0lR2rZ5vM6mW5lM1rR','wD2rP3lP9xF4mE1eC5jS',
-    'fO3kW1fE6eD0pU1kY7xK','nE1jQ6qK5tW7rM8iD5vV',
-]
-
-EM_SIMPLE1, EM_SIMPLE2 = 1, 16
-EM_SM4_2, EM_SM4_4 = 2, 4
-EM_SM4_NEW_BASE = 31
-EM_SM4_NEW_MASK = ~EM_SM4_NEW_BASE
-CM_NONE, CM_ZLIB, CM_ZSTD, CM_ZSTD_DICT = 0, 1, 6, 8
-CM_MASK = 15
-BLOCK_SIZE = 65536
+from .pak_core import (
+    TencentPakFile, TencentPakInfo, TencentPakEntry, PakCompressedBlock,
+    PakCrypto, PakCompression, SM4,
+    CM_NONE, CM_ZLIB, CM_ZSTD, CM_ZSTD_DICT,
+    EM_SIMPLE1, EM_SIMPLE2, EM_SM4_2, EM_SM4_4, EM_SM4_NEW_BASE,
+    EM_UNKNOWN_17,
+    SIMPLE1_DECRYPT_KEY, SIMPLE2_DECRYPT_KEY, SIMPLE2_BLOCK_SIZE,
+    SM4_SECRET_NEW, SM4_SECRET_2, SM4_SECRET_4,
+)
 
 
-class SM4:
-    _S_BOX = bytes([
-        52,102,37,116,137,120,228,169,90,65,188,122,214,22,33,35,77,97,218,148,
-        155,223,19,60,105,58,49,10,95,215,153,149,241,174,114,61,7,96,36,182,
-        152,238,196,162,45,136,221,141,4,234,187,17,202,62,93,161,246,63,176,
-        151,128,71,43,166,230,247,217,177,89,192,124,190,84,40,183,126,79,248,
-        67,110,160,80,14,245,144,184,251,163,123,98,25,70,3,42,185,143,159,119,
-        180,91,131,135,8,235,226,30,66,240,15,232,113,106,117,173,85,31,181,171,
-        51,250,127,21,189,133,216,6,104,179,82,48,72,11,0,237,239,178,87,142,231,
-        108,213,229,46,83,130,5,249,129,244,86,191,140,75,227,219,74,145,76,44,
-        211,64,41,78,32,20,54,121,9,111,209,55,224,57,12,138,146,56,18,53,109,
-        225,253,147,154,23,212,201,156,107,132,38,157,175,118,193,158,208,150,
-        197,203,233,115,73,210,205,100,195,199,1,125,243,172,252,222,164,68,50,
-        27,194,186,28,2,198,39,69,139,242,24,167,16,81,29,200,207,99,255,47,13,
-        88,206,101,165,220,26,59,134,254,34,92,168,94,103,170,236,112,204])
-    _FK = [1184304796, 1270900830, 1493524870, 3164752158]
-    _CK = [964907,973793155,2654690407,2916866751,2071233739,1226140771,
-           3348805095,2045549823,388349611,800627875,612403927,3721562911,
-           1195432523,3150178931,612053223,2445162591,67183755,1174197155,
-           1393249511,3331183455,3822152747,1332317203,1804781383,1990130463,
-           1282653851,3376591251,2910902311,925872959,332098219,735840931,
-           396665415,3588844719]
+# ---------- low-level writers ----------
 
-    @staticmethod
-    def _rol(x, n): return (x << n) & 0xFFFFFFFF | (x >> (32 - n))
-    @staticmethod
-    def _bs(X):
-        S = SM4._S_BOX
-        return (S[X>>24&255]<<24 | S[X>>16&255]<<16 | S[X>>8&255]<<8 | S[X&255])
-    @staticmethod
-    def _T0(X):
-        X = SM4._bs(X)
-        return X ^ SM4._rol(X,2) ^ SM4._rol(X,10) ^ SM4._rol(X,18) ^ SM4._rol(X,24)
-    @staticmethod
-    def _T1(X):
-        X = SM4._bs(X)
-        return X ^ SM4._rol(X,13) ^ SM4._rol(X,23)
-
-    @staticmethod
-    def _expand(key, rk):
-        K0 = int.from_bytes(key[0:4], 'big') ^ SM4._FK[0]
-        K1 = int.from_bytes(key[4:8], 'big') ^ SM4._FK[1]
-        K2 = int.from_bytes(key[8:12], 'big') ^ SM4._FK[2]
-        K3 = int.from_bytes(key[12:16], 'big') ^ SM4._FK[3]
-        for i in range(0, 32, 4):
-            K0 ^= SM4._T1(K1 ^ K2 ^ K3 ^ SM4._CK[i]);   rk[i] = K0
-            K1 ^= SM4._T1(K2 ^ K3 ^ K0 ^ SM4._CK[i+1]); rk[i+1] = K1
-            K2 ^= SM4._T1(K3 ^ K0 ^ K1 ^ SM4._CK[i+2]); rk[i+2] = K2
-            K3 ^= SM4._T1(K0 ^ K1 ^ K2 ^ SM4._CK[i+3]); rk[i+3] = K3
-
-    @classmethod
-    def _tables(cls):
-        if hasattr(cls, '_TT'): return cls._TT
-        S = cls._S_BOX
-        L = lambda y: y ^ cls._rol(y,2) ^ cls._rol(y,10) ^ cls._rol(y,18) ^ cls._rol(y,24)
-        T0,T1,T2,T3 = [0]*256,[0]*256,[0]*256,[0]*256
-        for i in range(256):
-            s = S[i]
-            T0[i]=L(s<<24); T1[i]=L(s<<16); T2[i]=L(s<<8); T3[i]=L(s)
-        cls._TT = (T0,T1,T2,T3)
-        return cls._TT
-
-    def __init__(self, key):
-        if len(key) != 16: raise ValueError('SM4 key must be 16 bytes')
-        self._key = key
-        self._rk = [0]*32
-        SM4._expand(key, self._rk)
-        self._T0, self._T1, self._T2, self._T3 = SM4._tables()
-
-    def _bulk(self, data, rk):
-        n = len(data); out = bytearray(n)
-        T0,T1,T2,T3 = self._T0,self._T1,self._T2,self._T3
-        unpack_from, pack_into = struct.unpack_from, struct.pack_into
-        i = 0
-        while i < n:
-            X0,X1,X2,X3 = unpack_from('>IIII', data, i)
-            for j in range(0, 32, 4):
-                t = X1 ^ X2 ^ X3 ^ rk[j]
-                X0 ^= T0[t>>24] ^ T1[(t>>16)&255] ^ T2[(t>>8)&255] ^ T3[t&255]
-                t = X2 ^ X3 ^ X0 ^ rk[j+1]
-                X1 ^= T0[t>>24] ^ T1[(t>>16)&255] ^ T2[(t>>8)&255] ^ T3[t&255]
-                t = X3 ^ X0 ^ X1 ^ rk[j+2]
-                X2 ^= T0[t>>24] ^ T1[(t>>16)&255] ^ T2[(t>>8)&255] ^ T3[t&255]
-                t = X0 ^ X1 ^ X2 ^ rk[j+3]
-                X3 ^= T0[t>>24] ^ T1[(t>>16)&255] ^ T2[(t>>8)&255] ^ T3[t&255]
-            pack_into('>IIII', out, i, X3, X2, X1, X0)
-            i += 16
-        return bytes(out)
-
-    def encrypt_bulk(self, d): return self._bulk(d, self._rk)
-    def decrypt_bulk(self, d): return self._bulk(d, self._rk[::-1])
-
-
-def _align_up(x, n): return (x + n - 1) // n * n
-def _pad_to_n(d, n):
-    p = n - len(d) % n
-    return d if p == n else d + b'\x00' * p
-
-
-class Reader:
-    def __init__(self, buf, cur=0): self._b, self._c = buf, cur
-    def u1(self, mv=True): return self._u('B', mv)[0]
-    def u4(self, mv=True): return self._u('<I', mv)[0]
-    def u8(self, mv=True): return self._u('<Q', mv)[0]
-    def i4(self, mv=True): return self._u('<i', mv)[0]
-    def s(self, n, mv=True): return self._u(f'{n}s', mv)[0]
-    def _u(self, f, mv):
-        v = struct.unpack_from(f, self._b, self._c)
-        if mv: self._c += struct.calcsize(f)
-        return v
-    def string(self, mv=True):
-        n = self.i4(mv)
-        if n == 0: return ''
-        raw = self._u(f'{n}s', mv)[0]
-        return raw.rstrip(b'\x00').decode('utf-8', 'ignore')
-
-
-class PakInfo:
-    def __init__(self, buf, ks):
-        r = Reader(buf[-45:])
-        self.index_encrypted = ((r.u1() ^ ks[3]) & 255) == 1
-        self.magic = r.u4() ^ ks[2]
-        self.version = r.u4()
-        key = struct.pack('<5I', *ks[4:9])
-        self.index_hash = bytes(a^b for a,b in zip(r.s(20), key)) if self.version >= 6 else b''
-        self.index_size   = r.u8() ^ (ks[10]<<32 | ks[11])
-        self.index_offset = r.u8() ^ (ks[0]<<32  | ks[1])
-        if self.version <= 3: self.index_encrypted = False
-
-    @staticmethod
-    def _mem_size(_): return 45
-
-
-class TencentPakInfo(PakInfo):
-    def __init__(self, buf, ks):
-        super().__init__(buf, ks)
-        r = Reader(buf[-TencentPakInfo._mem_size(self.version):])
-        ukey = struct.pack('<8I', *ks[7:15])
-        self.unk1 = bytes(a^b for a,b in zip(r.s(32), ukey)) if self.version >= 7 else b''
-        self.packed_key        = r.s(256) if self.version >= 8 else b''
-        self.packed_iv         = r.s(256) if self.version >= 8 else b''
-        self.packed_index_hash = r.s(256) if self.version >= 8 else b''
-        self.stem_hash         = r.u4() if self.version >= 9 else 0
-        self.unk2              = r.u4() if self.version >= 9 else 0
-        self.content_org_hash  = r.s(20) if self.version >= 12 else b''
-
-    @staticmethod
-    def _mem_size(v):
-        return 45 + (32 if v>=7 else 0) + (768 if v>=8 else 0) + (8 if v>=9 else 0) + (20 if v>=12 else 0)
-
-
-class PakCompressedBlock:
-    def __init__(self, r):
-        self.start = r.u8(); self.end = r.u8()
-
-
-def _block(start, end):
-    b = PakCompressedBlock.__new__(PakCompressedBlock)
-    b.start, b.end = start, end
-    return b
-
-
-class TencentPakEntry:
-    def __init__(self, r, v):
-        self.content_hash = r.s(20)
-        if v <= 1: _ = r.u8()
-        self.offset            = r.u8()
-        self.uncompressed_size = r.u8()
-        self.compression_method= r.u4() & CM_MASK
-        self.size              = r.u8()
-        self.unk1              = r.u1() if v >= 5 else 0
-        self.unk2              = r.s(20) if v >= 5 else b''
-        self.compressed_blocks = []
-        if self.compression_method != 0 and v >= 3:
-            for _ in range(r.u4()):
-                self.compressed_blocks.append(PakCompressedBlock(r))
-        self.compression_block_size = r.u4() if v >= 4 else 0
-        self.encrypted         = r.u1() == 1 if v >= 4 else False
-        self.encryption_method = r.u4() if v >= 12 else 0
-        self.index_new_sep     = r.u4() if v >= 12 else 0
-
-
-class PakCrypto:
-    class _LCG:
-        def __init__(self, seed): self.state = seed
-        def next(self):
-            M32, M = 0xFFFFFFFF, 0x80000000
-            w = lambda x: (x&M32) if not((x&M32)&M) else (((x&M32)+M)&M32)-M
-            x1 = w(1103515245 * self.state)
-            self.state = w(x1 + 12345)
-            x2 = w(x1 + 77880) if self.state < 0 else self.state
-            return (x2 >> 16 & M32) % 32767
-
-    @staticmethod
-    def keystream():
-        if gmalg is None: raise RuntimeError('gmalg required for ZUC')
-        z = gmalg.ZUC(ZUC_KEY, ZUC_IV)
-        return [struct.unpack('>I', z.generate())[0] for _ in range(16)]
-
-    @staticmethod
-    def _xor(buf, x): return bytes(buf[i]^x[i%len(x)] for i in range(len(buf)))
-
-    @staticmethod
-    def _hash(buf, n):
-        # repeats one SHA1 digest; this is what the original code does
-        out = b''
-        for _ in range(math.ceil(n / 20)): out += SHA1.new(buf).digest()
-        return out[:n]
-
-    @staticmethod
-    def _meow(buf):
-        if len(buf) < 43: return b''
-        x1, x2 = buf[1:21], buf[21:]
-        x1 = PakCrypto._xor(x1, PakCrypto._hash(x2, len(x1)))
-        x2 = PakCrypto._xor(x2, PakCrypto._hash(x1, len(x2)))
-        if x2[:20] != SHA1.new(b'\x00'*20).digest(): return b''
-        body = x2[20:]
-        skip = 1 + next((i for i, b in enumerate(body) if b), len(body))
-        return body[skip:]
-
-    @staticmethod
-    def rsa(sig, mod):
-        c = int.from_bytes(sig, 'little'); n = int.from_bytes(mod, 'little')
-        m = pow(c, 65537, n).to_bytes(256, 'little').rstrip(b'\x00')
-        return PakCrypto._meow(_pad_to_n(m, 4))
-
-    @staticmethod
-    def _dec_simple1(ct): return bytes(x ^ SIMPLE1_DECRYPT_KEY for x in ct)
-
-    @staticmethod
-    def _dec_simple2(ct):
-        k, = struct.unpack('<I', SIMPLE2_DECRYPT_KEY)
-        rk, out = k, []
-        for (x,) in struct.iter_unpack('<I', ct):
-            rk ^= x; out.append(rk)
-        return struct.pack(f'<{len(out)}I', *out)
-
-    @staticmethod
-    @lru_cache(maxsize=128)
-    def _derive_key(fp, em):
-        p = fp.stem.lower()
-        if em == EM_SM4_2: secret = SM4_SECRET_2
-        elif em == EM_SM4_4: secret = SM4_SECRET_4
-        else:
-            idx = (em - EM_SM4_NEW_BASE) % len(SM4_SECRET_NEW)
-            secret = f'{SM4_SECRET_NEW[idx]}{em}'
-        return SHA1.new(str(p + secret).encode()).digest()[:16]
-
-    @staticmethod
-    @lru_cache(maxsize=128)
-    def _sm4(key): return SM4(key)
-
-    @staticmethod
-    def _dec_sm4(ct, fp, em):
-        return PakCrypto._sm4(PakCrypto._derive_key(fp, em)).decrypt_bulk(ct)
-
-    @staticmethod
-    def is_sm4(m): return m in (EM_SM4_2, EM_SM4_4) or (m & EM_SM4_NEW_MASK) != 0
-    @staticmethod
-    def is_simple1(m): return m == EM_SIMPLE1
-    @staticmethod
-    def is_simple2(m): return m in (EM_SIMPLE2, 17)
-
-    @staticmethod
-    def align_size(n, em):
-        if PakCrypto.is_simple2(em) or PakCrypto.is_sm4(em): return _align_up(n, 16)
-        return n
-
-    @staticmethod
-    def decrypt_block(ct, fp, em):
-        if PakCrypto.is_simple1(em): return PakCrypto._dec_simple1(ct)
-        if PakCrypto.is_simple2(em): return PakCrypto._dec_simple2(ct)
-        if PakCrypto.is_sm4(em): return PakCrypto._dec_sm4(ct, fp, em)
-        raise ValueError(f'Unknown encryption method {em}')
-
-    @staticmethod
-    @lru_cache(maxsize=33)
-    def block_indices(n, em):
-        if not PakCrypto.is_sm4(em): return list(range(n))
-        perm, lcg = [], PakCrypto._LCG(n)
-        while len(perm) != n:
-            x = lcg.next() % n
-            if x not in perm: perm.append(x)
-        inv = [0]*n
-        for i, x in enumerate(perm): inv[x] = i
-        return inv
-
-
-class TencentPakFile:
-    def __init__(self, buffer):
-        self._buf = memoryview(buffer)
-        self._files, self._index = [], {}
-        self._mp = PurePath()
-        self._zstd_dict = self._zdict = None
-        ks = PakCrypto.keystream()
-        self._info = TencentPakInfo(self._buf, ks)
-        self._load_index()
-
-    def _load_index(self):
-        info = self._info
-        raw = bytes(self._buf[info.index_offset:][:info.index_size])
-        cands, errors = [], []
-        if info.index_encrypted:
-            for n, mod in enumerate((RSA_MOD_1, RSA_MOD_2), 1):
-                try:
-                    key = PakCrypto.rsa(info.packed_key, mod)
-                    iv = PakCrypto.rsa(info.packed_iv, mod)
-                    if len(key) not in (16, 24, 32) or len(iv) < 16:
-                        errors.append(f'mod{n}: key {len(key)} iv {len(iv)} bytes'); continue
-                    dec = AES.new(key, MODE_CBC, iv[:16]).decrypt(raw)
-                    try: dec = unpad(dec, AES.block_size)
-                    except ValueError: dec = dec.rstrip(b'\x00')
-                    cands.append((('aes', key, iv[:16]), dec))
-                except Exception as e: errors.append(f'mod{n}: {e}')
-            cands.append((('simple1',), PakCrypto._dec_simple1(raw)))
-        cands.append((None, raw))
-
-        for wrap, data in cands:
-            try:
-                self._files, self._index, self._zdict = [], {}, None
-                self._parse_index(data)
-                if not self._index: continue
-            except Exception as e:
-                errors.append(str(e)); continue
-            self._wrap, self._plain_index = wrap, data
-            self._build_zdict()
-            return
-        raise ValueError('cannot read PAK index: ' + '; '.join(errors))
-
-    def _parse_index(self, idx):
-        if self._info.version <= 10:
-            raise ValueError(f'PAK v{self._info.version} unsupported (need 11+)')
-        r = Reader(idx)
-        mp = r.string()
-        out = PurePath()
-        for p in PurePath(mp).parts:
-            if p != '..': out /= p
-        self._mp = out
-        n = r.u4()
-        if n > 200000: raise ValueError('bad file count')
-        self._files = [TencentPakEntry(r, self._info.version) for _ in range(n)]
-        nd = r.u8()
-        if nd > 200000: raise ValueError('bad directory count')
-        for _ in range(nd):
-            dp = PurePath(r.string())
-            cnt = r.u8()
-            if cnt > 200000: raise ValueError('bad entry count')
-            e = {}
-            for _ in range(cnt):
-                name = r.string(); m = ~r.i4()
-                e[name] = self._files[m] if 0 <= m < len(self._files) else None
-            if dp.name.lower() in ('zstddic', 'zsdic') and e:
-                name = next(iter(e))
-                self._zdict = (str(dp / name), e[name])
-                continue
-            self._index[dp] = e
-
-    def _build_zdict(self):
-        if ZstdCompressionDict is None or not self._zdict: return
-        path, e = self._zdict
-        try:
-            data = self._peek(e.offset, e.size, e.encryption_method)
-            if e.encrypted:
-                data = PakCrypto.decrypt_block(data, PurePath(path), e.encryption_method)
-            r = Reader(data)
-            sz = r.u8(); r.u4(); r.u4()
-            self._zstd_dict = ZstdCompressionDict(r.s(sz), DICT_TYPE_AUTO)
-        except Exception: self._zstd_dict = None
-
-    def _peek(self, off, sz, em):
-        return self._buf[off:][:PakCrypto.align_size(sz, em)]
-
-    def _peek_block(self, blk, em):
-        return self._peek(blk.start, blk.end - blk.start, em)
-
-
-def _pw_string(s):
-    if not s: return struct.pack('<i', 0)
+def _pw_string(s: str) -> bytes:
+    if not s:
+        return struct.pack('<i', 0)
     b = s.encode('utf-8') + b'\x00'
     return struct.pack('<i', len(b)) + b
 
 
-def _pw_entry(e, v):
+def _pw_entry(e, version: int) -> bytes:
     w = bytearray(e.content_hash)
-    w += struct.pack('<QQIQ', e.offset, e.uncompressed_size, e.compression_method, e.size)
-    if v >= 5:
-        w += bytes([e.unk1]); w += e.unk2
-    if e.compression_method != CM_NONE and v >= 3:
+    w += struct.pack('<Q', e.offset)
+    w += struct.pack('<Q', e.uncompressed_size)
+    w += struct.pack('<I', e.compression_method)
+    w += struct.pack('<Q', e.size)
+    if version >= 5:
+        w += bytes([e.unk1])
+        w += e.unk2
+    if e.compression_method != CM_NONE and version >= 3:
         w += struct.pack('<I', len(e.compressed_blocks))
         for b in e.compressed_blocks:
             w += struct.pack('<QQ', b.start, b.end)
-    if v >= 4:
+    if version >= 4:
         w += struct.pack('<I', e.compression_block_size)
         w += bytes([1 if e.encrypted else 0])
-    if v >= 12:
+    if version >= 12:
         w += struct.pack('<II', e.encryption_method, e.index_new_sep)
     return bytes(w)
 
 
-def _get_dirs_and_mp(pf):
-    r = Reader(pf._plain_index)
-    mp = r.string()
-    for _ in range(r.u4()): TencentPakEntry(r, pf._info.version)
-    dirs = {}
-    for _ in range(r.u8()):
-        dp = r.string(); cnt = r.u8()
-        d = dirs[dp] = {}
-        for _ in range(cnt):
-            name = r.string(); m = ~r.i4()
-            d[name] = pf._files[m] if 0 <= m < len(pf._files) else None
-    return mp, dirs
+# ---------- encrypt / decrypt single payloads ----------
 
-
-def _join(dp, name): return str(PurePath(dp) / name).replace('\\', '/')
-
-
-def _paths(dirs):
-    return {id(e): _join(dp, n) for dp, d in dirs.items() for n, e in d.items() if e is not None}
-
-
-def _extract_plain(pf, entry, full_path):
-    em, cm = entry.encryption_method, entry.compression_method
+def extract_entry(pak, entry, rel_path: PurePath) -> bytes:
+    em = entry.encryption_method
+    cm = entry.compression_method
     if cm == CM_NONE:
-        d = pf._peek(entry.offset, entry.size, em if entry.encrypted else 0)
-        if entry.encrypted: d = PakCrypto.decrypt_block(d, PurePath(full_path), em)
-        return bytes(d[:entry.uncompressed_size])
+        data = bytes(pak._peek_content(entry.offset, entry.size, em))
+        if entry.encrypted:
+            data = PakCrypto.decrypt_block(data, rel_path, em)
+        return data[:entry.uncompressed_size]
     out = bytearray()
-    for x in PakCrypto.block_indices(len(entry.compressed_blocks), em):
+    for x in PakCrypto.generate_block_indices(len(entry.compressed_blocks), em):
         blk = entry.compressed_blocks[x]
-        d = pf._peek_block(blk, em if entry.encrypted else 0)
-        if entry.encrypted: d = PakCrypto.decrypt_block(d, PurePath(full_path), em)
-        if cm == CM_ZLIB:
-            try: out += zlib.decompress(d)
-            except zlib.error:
-                if entry.encrypted: raise ValueError('zlib failed after decrypt (wrong key?)')
-                out += d
-        elif cm in (CM_ZSTD, CM_ZSTD_DICT):
-            zd = pf._zstd_dict if cm == CM_ZSTD_DICT else None
-            out += ZstdDecompressor(dict_data=zd).decompress(d)
-        else: raise ValueError(f'Unknown compression {cm}')
-    if len(out) != entry.uncompressed_size:
-        raise ValueError(f'size mismatch {len(out)} != {entry.uncompressed_size}')
+        raw = bytes(pak._peek_block_content(blk, em))
+        if entry.encrypted:
+            raw = PakCrypto.decrypt_block(raw, rel_path, em)
+        out += PakCompression.decompress_block(raw, pak._zstd_dict, cm)
     return bytes(out)
 
 
-def _compress(chunk, cm, zd=None):
-    if cm == CM_ZLIB: return zlib.compress(chunk, 9)
-    if cm in (CM_ZSTD, CM_ZSTD_DICT):
-        dic = zd if cm == CM_ZSTD_DICT else None
-        for lvl in (22, 19, 16, 13, 10, 7, 4, 1):
-            try: return ZstdCompressor(level=lvl, dict_data=dic).compress(chunk)
-            except Exception: continue
-        raise RuntimeError('Zstd compression failed')
-    raise ValueError(f'Unknown compression {cm}')
-
-
-def _encrypt_plain(pt, rel, em):
-    if PakCrypto.is_simple1(em): return bytes(b ^ SIMPLE1_DECRYPT_KEY for b in pt)
-    if PakCrypto.is_simple2(em):
-        pt += b'\x00' * (-len(pt) % 16)
-        rk, = struct.unpack('<I', SIMPLE2_DECRYPT_KEY)
+def _encrypt_single(plain: bytes, rel_path: PurePath, method: int) -> bytes:
+    if method == EM_SIMPLE1:
+        return bytes((b ^ SIMPLE1_DECRYPT_KEY for b in plain))
+    if method == EM_SIMPLE2 or method == EM_UNKNOWN_17:
+        pad_len = -len(plain) % SIMPLE2_BLOCK_SIZE
+        if pad_len:
+            plain = plain + b'\x00' * pad_len
+        key, = struct.unpack('<I', SIMPLE2_DECRYPT_KEY)
+        rolling = key
         out = []
-        for (x,) in struct.iter_unpack('<I', pt):
-            c = rk ^ x; out.append(c); rk ^= c
+        for x, in struct.iter_unpack('<I', plain):
+            c = rolling ^ x
+            out.append(c)
+            rolling ^= c
         return struct.pack(f'<{len(out)}I', *out)
-    if PakCrypto.is_sm4(em):
-        pt += b'\x00' * (-len(pt) % 16)
-        return PakCrypto._sm4(PakCrypto._derive_key(rel, em)).encrypt_bulk(pt)
-    raise ValueError(f'Unknown encryption method {em}')
 
-
-def _write_entry(buf, ne, raw, rel, tpl, zd, force_unenc=False, compression_override=None):
-    cm = tpl.compression_method if compression_override is None else compression_override
-    ne.compression_method = cm
-    ne.encryption_method  = 0 if force_unenc else tpl.encryption_method
-    ne.encrypted          = False if force_unenc else tpl.encrypted
-    ne.unk1, ne.index_new_sep = tpl.unk1, tpl.index_new_sep
-    ne.uncompressed_size  = len(raw)
-    ne.unk2 = b'\x00' * 20
-    start = len(buf)
-
-    if cm == CM_NONE:
-        ct = _encrypt_plain(raw, rel, ne.encryption_method) if ne.encrypted else raw
-        ne.size = len(ct)
-        ne.compression_block_size = 0; ne.compressed_blocks = []
-        buf += ct
+    if method == EM_SM4_2:
+        secret = SM4_SECRET_2
+    elif method == EM_SM4_4:
+        secret = SM4_SECRET_4
     else:
-        cs = tpl.compression_block_size or BLOCK_SIZE
-        ne.compression_block_size = cs
-        logical = []
-        for i in range(0, len(raw), cs):
-            c = _compress(raw[i:i+cs], cm, zd)
-            logical.append(_encrypt_plain(c, rel, ne.encryption_method) if ne.encrypted else c)
-        n = len(logical)
-        order = PakCrypto.block_indices(n, ne.encryption_method) if ne.encrypted else list(range(n))
-        phys = [b''] * n
-        for i in range(n): phys[order[i]] = logical[i]
-        ne.compressed_blocks = []
-        for chunk in phys:
-            ne.compressed_blocks.append(_block(len(buf), len(buf) + len(chunk)))
-            buf += chunk
-        ne.size = len(buf) - start
-
-    ne.offset = start
-    ne.content_hash = SHA1.new(bytes(buf[start:])).digest()
+        idx = (method - EM_SM4_NEW_BASE) % len(SM4_SECRET_NEW)
+        secret = f'{SM4_SECRET_NEW[idx]}{method}'
+    key = SHA1.new(str(rel_path.stem.lower() + secret).encode()).digest()[:16]
+    sm4 = SM4(key)
+    pad_len = -len(plain) % 16
+    if pad_len:
+        plain = plain + b'\x00' * pad_len
+    return sm4.encrypt_bulk(plain)
 
 
-def _finalize(pf, mp_str, all_dirs, new_files, buf, force_unenc=False):
-    v = pf._info.version
-    ks = PakCrypto.keystream()
-    eidx = {id(e): i for i, e in enumerate(new_files)}
-    # rebuilt lists keep the original order, so old entries map by position
-    eidx.update({id(e): i for i, e in enumerate(pf._files) if id(e) not in eidx})
+# ---------- index + footer ----------
+
+def _write_index_and_footer(pak, out_buf: bytearray, new_files, new_dirs, mp_str: str):
+    version = pak._pak_info.version
+    ks = PakCrypto.zuc_keystream()
+    footer_sz = TencentPakInfo._mem_size(version)
+    orig_footer = bytearray(pak._file_content[-footer_sz:])
+
+    id_to_idx = {id(ne): i for i, ne in enumerate(new_files)}
 
     idx = bytearray(_pw_string(mp_str))
     idx += struct.pack('<I', len(new_files))
-    for ne in new_files: idx += _pw_entry(ne, v)
-    idx += struct.pack('<Q', len(all_dirs))
-    for dp, dfiles in all_dirs.items():
-        idx += _pw_string(dp)
-        idx += struct.pack('<Q', len(dfiles))
-        for name, e in dfiles.items():
-            found = eidx.get(id(e))
+    for ne in new_files:
+        idx += _pw_entry(ne, version)
+    idx += struct.pack('<Q', len(new_dirs))
+    for dp_str, dir_files in new_dirs.items():
+        idx += _pw_string(dp_str)
+        idx += struct.pack('<Q', len(dir_files))
+        for name, ne in dir_files.items():
             idx += _pw_string(name)
-            idx += struct.pack('<i', -1 if found is None else ~found)
+            idx += struct.pack('<i', ~id_to_idx[id(ne)])
 
-    data = bytes(idx)
-    wrap = None if force_unenc else pf._wrap
-    if wrap and wrap[0] == 'aes':
-        pad = 16 - len(data) % 16
-        data = AES.new(wrap[1], MODE_CBC, wrap[2]).encrypt(data + bytes([pad]) * pad)
-    elif wrap:
-        data = PakCrypto._dec_simple1(data)
+    index_plain = bytes(idx)
+    sha1 = SHA1.new(index_plain).digest()
 
-    idx_off = len(buf); buf += data
-    footer = bytearray(pf._buf[-TencentPakInfo._mem_size(v):])
-    if wrap is None: footer[-45] = ks[3] & 0xFF
-    hk = struct.pack('<5I', *ks[4:9])
-    footer[-36:-16] = bytes(a^b for a,b in zip(SHA1.new(data).digest(), hk))
-    footer[-16:-8] = (len(data) ^ (ks[10]<<32 | ks[11])).to_bytes(8, 'little')
-    footer[-8:]    = (idx_off ^ (ks[0]<<32 | ks[1])).to_bytes(8, 'little')
-    buf += footer
+    new_idx_offset = len(out_buf)
+    new_idx_size = len(index_plain)
+    out_buf += index_plain
 
+    footer = bytearray(orig_footer)
 
-def get_info(pak_bytes):
-    pf = TencentPakFile(pak_bytes)
-    return {
-        'version': pf._info.version,
-        'mount_point': str(pf._mp),
-        'index_size': pf._info.index_size,
-        'index_offset': pf._info.index_offset,
-        'index_encrypted': pf._info.index_encrypted,
-        'file_count': len(pf._files),
-        'dir_count': len(pf._index),
-        'has_zstd_dict': pf._zstd_dict is not None,
-    }
+    # index_encrypted = 0
+    footer[-45] = ks[3] & 255
+
+    # zero RSA key material (v8+)
+    if version >= 8:
+        packed_start = 32 if version >= 7 else 0
+        footer[packed_start:packed_start + 768] = b'\x00' * 768
+
+    # patch hash / size / offset
+    h_key = struct.pack('<5I', *ks[4:9])
+    footer[-36:-16] = bytes(a ^ b for a, b in zip(sha1, h_key))
+    footer[-16:-8] = (new_idx_size ^ (ks[10] << 32 | ks[11])).to_bytes(8, 'little')
+    footer[-8:] = (new_idx_offset ^ (ks[0] << 32 | ks[1])).to_bytes(8, 'little')
+
+    out_buf += footer
 
 
-def list_files(pak_bytes):
-    pf = TencentPakFile(pak_bytes)
-    return [{
-        'path': _join(dp, name),
-        'size': e.uncompressed_size,
-        'compressed': e.size,
-        'compression': e.compression_method,
-        'encryption': e.encryption_method,
-        'encrypted': bool(e.encrypted),
-    } for dp, d in pf._index.items() for name, e in d.items() if e is not None]
+# ---------- entry builders ----------
 
+def _make_entry(plain: bytes, full_path: str, pak, out_buf: bytearray,
+                mp_str: str, method: int):
+    ne = TencentPakEntry.__new__(TencentPakEntry)
+    ne.compressed_blocks = []
+    ne.compression_block_size = 0
+    ne.unk1 = 0
+    ne.index_new_sep = 0
+    ne.uncompressed_size = len(plain)
+    ne.compression_method = CM_NONE
 
-def extract_to_files(pak_bytes, filter_prefix=None):
-    pf = TencentPakFile(pak_bytes)
-    out = {}
-    for dp, d in pf._index.items():
-        for name, e in d.items():
-            if e is None: continue
-            rel = _join(dp, name)
-            if filter_prefix and not rel.lower().startswith(filter_prefix.lower()): continue
-            try: out[rel] = _extract_plain(pf, e, rel)
-            except Exception as ex: out[f'{rel}.__error__'] = str(ex).encode()
-    return out
-
-
-def unlock_pak(pak_bytes):
-    pf = TencentPakFile(pak_bytes)
-    mp_str, all_dirs = _get_dirs_and_mp(pf)
-    paths = _paths(all_dirs)
-    new_files, buf = [], bytearray()
-    for i, old in enumerate(pf._files):
-        path = paths.get(id(old), f'entry_{i}')
-        ne = _cp.copy(old)
-        try:
-            pt = _extract_plain(pf, old, path)
-            _write_entry(buf, ne, pt, PurePath(path), old, pf._zstd_dict, force_unenc=True)
-        except Exception as e:
-            raise ValueError(f'{path}: {e}') from e
-        new_files.append(ne)
-    _finalize(pf, mp_str, all_dirs, new_files, buf, force_unenc=True)
-    return bytes(buf), []
-
-
-def create_clean_pak(template_bytes, files, compression='zlib'):
-    pf = TencentPakFile(template_bytes)
-    mp_str, _ = _get_dirs_and_mp(pf)
-    cm = {'zlib': CM_ZLIB, 'zstd': CM_ZSTD, 'none': CM_NONE}[compression]
-    if not pf._files: raise ValueError('template PAK has no entries')
-    tpl = pf._files[0]
-    new_files, buf, out_dirs = [], bytearray(), {}
-    for rel_path, data in files.items():
-        p = PurePath(rel_path)
-        ne = _cp.copy(tpl)
-        _write_entry(buf, ne, data, p, tpl, None, force_unenc=True, compression_override=cm)
-        new_files.append(ne)
-        parent = p.parent.as_posix()
-        out_dirs.setdefault('' if parent == '.' else parent + '/', {})[p.name] = ne
-    _finalize(pf, mp_str, out_dirs, new_files, buf, force_unenc=True)
-    return bytes(buf)
-
-
-def _copy_raw(buf, pf, ne, old):
-    em = old.encryption_method if old.encrypted else 0
-    start = len(buf)
-    if old.compression_method == CM_NONE:
-        buf += bytes(pf._peek(old.offset, old.size, em))
+    if method == 0:
+        stored = plain
+        ne.encrypted = False
+        ne.encryption_method = 0
     else:
-        ne.compressed_blocks = []
-        for ob in old.compressed_blocks:
-            nb = len(buf)
-            buf += bytes(pf._peek_block(ob, em))
-            ne.compressed_blocks.append(_block(nb, nb + ob.end - ob.start))
-    ne.offset = start
+        stored = _encrypt_single(plain, PurePath(full_path), method)
+        ne.encrypted = True
+        ne.encryption_method = method
+
+    ne.offset = len(out_buf)
+    ne.size = len(stored)
+    ne.content_hash = SHA1.new(stored).digest()
+    ne.unk2 = SHA1.new((mp_str + full_path).lower().encode('utf-8')).digest()
+    out_buf += stored
+    return ne
 
 
-def _rebuild(pf, mp_str, all_dirs, changes):
-    """changes: {entry position: (path, new plaintext)}"""
-    new_files, buf = [], bytearray()
-    for i, old in enumerate(pf._files):
-        ne = _cp.copy(old)
-        if i in changes:
-            path, data = changes[i]
-            _write_entry(buf, ne, data, PurePath(path), old, pf._zstd_dict)
-        else:
-            _copy_raw(buf, pf, ne, old)
+def _copy_entry(entry, pak, out_buf: bytearray):
+    import copy as _cp
+    ne = _cp.copy(entry)
+    ne.compressed_blocks = [_cp.copy(b) for b in entry.compressed_blocks]
+
+    em = entry.encryption_method
+    if entry.compression_method == CM_NONE:
+        read_sz = (PakCrypto.align_encrypted_content_size(entry.size, em)
+                   if entry.encrypted else entry.size)
+        ne.offset = len(out_buf)
+        out_buf += bytes(pak._file_content[entry.offset:entry.offset + read_sz])
+    elif entry.compressed_blocks:
+        new_blks = []
+        for ob in entry.compressed_blocks:
+            unc = ob.end - ob.start
+            enc = (PakCrypto.align_encrypted_content_size(unc, em)
+                   if entry.encrypted else unc)
+            nb = PakCompressedBlock.__new__(PakCompressedBlock)
+            nb.start = len(out_buf)
+            nb.end = nb.start + unc
+            out_buf += bytes(pak._file_content[ob.start:ob.start + enc])
+            new_blks.append(nb)
+        ne.compressed_blocks = new_blks
+        ne.offset = new_blks[0].start if new_blks else len(out_buf)
+    return ne
+
+
+# ---------- public: strip / set_password ----------
+
+def _rebuild_all(pak, out_path: str, method: int) -> int:
+    mp_str = str(pak._mount_point)
+    out_buf = bytearray()
+    new_files = []
+    new_dirs = {}
+
+    for dp, fl in pak._index.items():
+        dp_s = str(dp).replace('\\', '/')
+        if dp_s == '.':
+            dp_s = ''
+        for name, entry in fl.items():
+            full = (dp_s + '/' + name) if dp_s else name
+            plain = extract_entry(pak, entry, PurePath(full))
+            ne = _make_entry(plain, full, pak, out_buf, mp_str, method)
+            new_files.append(ne)
+            new_dirs.setdefault(dp_s, {})[name] = ne
+
+    _write_index_and_footer(pak, out_buf, new_files, new_dirs, mp_str)
+    with open(out_path, 'wb') as f:
+        f.write(out_buf)
+    return len(new_files)
+
+
+def strip_encryption(pak_path: str, out_path: str) -> int:
+    pak = TencentPakFile(pak_path, is_od=True, silent=True)
+    return _rebuild_all(pak, out_path, 0)
+
+
+def set_password(pak_path: str, out_path: str, method: int) -> int:
+    pak = TencentPakFile(pak_path, is_od=True, silent=True)
+    return _rebuild_all(pak, out_path, method)
+
+
+# ---------- public: inject ----------
+
+def inject_files(pak_path: str, files_dir: str, out_path: str) -> int:
+    pak = TencentPakFile(pak_path, is_od=True, silent=True)
+    mp_str = str(pak._mount_point)
+    out_buf = bytearray()
+    new_files = []
+    new_dirs = {}
+
+    inject_map = {}
+    for root, _, files in os.walk(files_dir):
+        for fn in files:
+            p = os.path.join(root, fn)
+            rel = os.path.relpath(p, files_dir).replace('\\', '/')
+            inject_map[rel] = p
+
+    used = set()
+    replaced = 0
+
+    for dp, fl in pak._index.items():
+        dp_s = str(dp).replace('\\', '/')
+        if dp_s == '.':
+            dp_s = ''
+        for name, entry in fl.items():
+            full = (dp_s + '/' + name) if dp_s else name
+            if full in inject_map:
+                plain = open(inject_map[full], 'rb').read()
+                used.add(full)
+                method = entry.encryption_method if entry.encrypted else 0
+                ne = _make_entry(plain, full, pak, out_buf, mp_str, method)
+                ne.unk1 = entry.unk1
+                ne.index_new_sep = entry.index_new_sep
+                new_files.append(ne)
+                new_dirs.setdefault(dp_s, {})[name] = ne
+                replaced += 1
+            else:
+                ne = _copy_entry(entry, pak, out_buf)
+                new_files.append(ne)
+                new_dirs.setdefault(dp_s, {})[name] = ne
+
+    added = 0
+    for rel, path in inject_map.items():
+        if rel in used:
+            continue
+        plain = open(path, 'rb').read()
+        ne = _make_entry(plain, rel, pak, out_buf, mp_str, 0)
+        dp_s, name = os.path.split(rel)
         new_files.append(ne)
-    _finalize(pf, mp_str, all_dirs, new_files, buf)
-    return bytes(buf)
+        new_dirs.setdefault(dp_s, {})[name] = ne
+        added += 1
+
+    _write_index_and_footer(pak, out_buf, new_files, new_dirs, mp_str)
+    with open(out_path, 'wb') as f:
+        f.write(out_buf)
+    return replaced + added
 
 
-def inject_files_pak(pak_bytes, files):
-    pf = TencentPakFile(pak_bytes)
-    mp_str, all_dirs = _get_dirs_and_mp(pf)
-    paths = _paths(all_dirs)
-    known = [(i, paths[id(e)]) for i, e in enumerate(pf._files) if id(e) in paths]
-    changes = {}
-    for rel, data in files.items():
-        hits = [k for k in known if k[1].lower() == rel.lower()]
-        if not hits:
-            name = PurePath(rel).name.lower()
-            hits = [k for k in known if PurePath(k[1]).name.lower() == name]
-        if len(hits) != 1:
-            raise ValueError(f'{rel}: {len(hits)} matches in PAK, give the exact path')
-        changes[hits[0][0]] = (hits[0][1], data)
-    return _rebuild(pf, mp_str, all_dirs, changes)
+# ---------- public: build new pak ----------
 
+def build_new_pak(template_path: str, files_dir: str, out_path: str) -> int:
+    pak = TencentPakFile(template_path, is_od=True, silent=True)
+    mp_str = str(pak._mount_point)
+    out_buf = bytearray()
+    new_files = []
+    new_dirs = {}
 
-def _parse_all_txt(text):
-    out = {}
-    for line in text.splitlines():
-        parts = line.strip().split('|')
-        if len(parts) >= 2:
-            out[parts[0].strip()] = parts[1].strip()
-    return out
+    for root, _, files in os.walk(files_dir):
+        for fn in files:
+            p = os.path.join(root, fn)
+            rel = os.path.relpath(p, files_dir).replace('\\', '/')
+            plain = open(p, 'rb').read()
+            ne = _make_entry(plain, rel, pak, out_buf, mp_str, 0)
+            new_files.append(ne)
+            dp_s, name = os.path.split(rel)
+            new_dirs.setdefault(dp_s, {})[name] = ne
 
-
-def _parse_modskin_txt(text):
-    pairs = []
-    for line in text.splitlines():
-        line = line.strip()
-        if not line or line.startswith('#'): continue
-        parts = re.split(r'[,\s\->]+', line)
-        if len(parts) >= 2:
-            pairs.append((parts[0].strip(), parts[1].strip()))
-    return pairs
-
-
-def auto_patch_pak(pak_bytes, all_txt, index_txt, modskin_txt, also_null=True):
-    skins = _parse_all_txt(all_txt)
-    ops = [(bytes.fromhex(skins[t]), bytes.fromhex(skins[s]))
-           for s, t in _parse_modskin_txt(modskin_txt) if s in skins and t in skins]
-    ops = [(a, b) for a, b in ops if a and b]
-    if not ops: raise ValueError('no usable id pairs in modskin.txt')
-
-    pf = TencentPakFile(pak_bytes)
-    mp_str, all_dirs = _get_dirs_and_mp(pf)
-    paths = _paths(all_dirs)
-    report = {'files_scanned': 0, 'files_changed': 0, 'replacements': 0, 'errors': []}
-    changes = {}
-    for i, old in enumerate(pf._files):
-        path = paths.get(id(old))
-        if path is None or path.lower().endswith('.txt'): continue
-        try: plain = _extract_plain(pf, old, path)
-        except Exception as e:
-            report['errors'].append(f'{path}: {e}'); continue
-        report['files_scanned'] += 1
-        data, hits = plain, 0
-        for search, repl in ops:
-            first = data.find(search)
-            if first < 0: continue
-            second = data.find(search, first + len(search))
-            if second < 0: continue
-            data = data[:second] + repl + data[second + len(search):]
-            hits += 1
-        if hits:
-            changes[i] = (path, data)
-            report['files_changed'] += 1
-            report['replacements'] += hits
-    return _rebuild(pf, mp_str, all_dirs, changes), report
+    _write_index_and_footer(pak, out_buf, new_files, new_dirs, mp_str)
+    with open(out_path, 'wb') as f:
+        f.write(out_buf)
+    return len(new_files)
