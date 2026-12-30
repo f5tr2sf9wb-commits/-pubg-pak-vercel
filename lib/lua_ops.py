@@ -5,7 +5,7 @@ from .lua53 import (
     decode, encode_ABC, encode_AsBx,
     OP_MOVE, OP_LOADBOOL, OP_JMP, OP_EQ, OP_LT, OP_LE,
     OP_TEST, OP_TESTSET, OP_RETURN, OP_CALL, OP_LOADK,
-    flatten_protos, proto_strings, parse, dump, disassemble_all,
+    flatten_protos, proto_strings, parse, dump, disassemble_all, raw_strings,
 )
 
 STRONG_KEYWORDS = [
