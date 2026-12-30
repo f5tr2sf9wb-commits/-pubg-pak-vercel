@@ -2,7 +2,7 @@ import io
 import os
 import tempfile
 import zipfile
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from flask import Flask, request, send_file, jsonify
 
 from lib.pak_core import TencentPakFile
@@ -12,6 +12,54 @@ from lib.pak_ops import (
 )
 
 app = Flask(__name__)
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+CANDIDATE_DIRS = [
+    BASE_DIR / 'public',
+    BASE_DIR,
+    Path(__file__).resolve().parent,
+    BASE_DIR / 'templates',
+]
+
+
+def _find_index():
+    for d in CANDIDATE_DIRS:
+        p = d / 'index.html'
+        if p.is_file():
+            return p
+    return None
+
+
+@app.route('/')
+@app.route('/index.html')
+def serve_index():
+    p = _find_index()
+    if p is None:
+        return jsonify(
+            error='index.html not found on server',
+            searched=[str(d) for d in CANDIDATE_DIRS],
+            cwd=os.getcwd(),
+        ), 404
+    return send_file(str(p), mimetype='text/html')
+
+
+@app.route('/debug')
+def debug():
+    files = []
+    for x in BASE_DIR.rglob('*'):
+        if x.is_file():
+            try:
+                files.append(str(x.relative_to(BASE_DIR)))
+            except Exception:
+                pass
+    return jsonify({
+        'base': str(BASE_DIR),
+        'cwd': os.getcwd(),
+        'index_found': str(_find_index()) if _find_index() else None,
+        'candidates': {str(d): (d / 'index.html').is_file() for d in CANDIDATE_DIRS},
+        'files': sorted(files)[:300],
+    })
 
 
 def _save(f, d):
