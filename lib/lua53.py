@@ -81,7 +81,7 @@ class Proto:
         self.constants = []
         self.upvalues = []
         self.protos = []
-        self.lineinfo = []
+        self.lineinfo = b''
         self.locvars = []
         self.upvalue_names = []
 
@@ -98,7 +98,6 @@ class Chunk:
         self.lua_num_size = 8
         self.luac_int = 0x5678
         self.luac_num = 370.5
-        self.sizeupvalues = 0
         self.main = None
 
 
@@ -112,9 +111,9 @@ class _Reader:
         self.lua_num_size = 8
 
     def read(self, n):
-        b = self.data[self.pos:self.pos + n]
-        if len(b) != n:
+        if self.pos + n > len(self.data):
             raise ValueError('EOF')
+        b = self.data[self.pos:self.pos + n]
         self.pos += n
         return b
 
@@ -182,18 +181,29 @@ class _Writer:
 
 
 def _read_string(r):
-    n = r.size_t()
-    if n == 0:
+    """Lua 5.3: 1-byte size; 0xFF means size_t follows; size includes trailing NUL."""
+    b = r.u8()
+    if b == 0xFF:
+        size = r.size_t()
+    else:
+        size = b
+    if size == 0:
         return None
-    return r.read(n)
+    size -= 1
+    return r.read(size)
 
 
 def _write_string(w, s):
     if s is None:
-        w.size_t(0)
+        w.u8(0)
+        return
+    size = len(s) + 1
+    if size < 0xFF:
+        w.u8(size)
     else:
-        w.size_t(len(s))
-        w.raw(s)
+        w.u8(0xFF)
+        w.size_t(size)
+    w.raw(s)
 
 
 def _read_proto(r):
@@ -239,9 +249,8 @@ def _read_proto(r):
     np_ = r.i32()
     p.protos = [_read_proto(r) for _ in range(np_)]
 
-    # debug
     nl = r.i32()
-    p.lineinfo = [r.i32() for _ in range(nl)]
+    p.lineinfo = r.read(nl) if nl > 0 else b''
 
     nlv = r.i32()
     p.locvars = []
@@ -294,8 +303,7 @@ def _write_proto(w, p):
         _write_proto(w, sp)
 
     w.i32(len(p.lineinfo))
-    for li in p.lineinfo:
-        w.i32(li)
+    w.raw(p.lineinfo)
 
     w.i32(len(p.locvars))
     for vname, spc, epc in p.locvars:
@@ -336,7 +344,6 @@ def parse(data: bytes) -> Chunk:
         ch.luac_num = struct.unpack('<d', r.read(8))[0]
     else:
         ch.luac_num = struct.unpack('<f', r.read(4))[0]
-    ch.sizeupvalues = r.u8()
     ch.main = _read_proto(r)
     return ch
 
@@ -360,7 +367,6 @@ def dump(ch: Chunk) -> bytes:
         w.raw(struct.pack('<d', ch.luac_num))
     else:
         w.raw(struct.pack('<f', ch.luac_num))
-    w.u8(ch.sizeupvalues)
     _write_proto(w, ch.main)
     return bytes(w.buf)
 
@@ -369,7 +375,6 @@ def flatten_protos(main: Proto):
     out = []
 
     def rec(p):
-        idx = len(out)
         out.append(p)
         for sp in p.protos:
             rec(sp)
@@ -406,7 +411,10 @@ def disassemble_all(ch: Chunk) -> str:
     protos = flatten_protos(ch.main)
     out = []
     for pid, p in enumerate(protos):
-        out.append(f"=== Proto #{pid} lines {p.linedefined}..{p.lastlinedefined} params={p.numparams} vararg={p.is_vararg} stack={p.maxstacksize} ===")
+        out.append(
+            f"=== Proto #{pid} lines {p.linedefined}..{p.lastlinedefined} "
+            f"params={p.numparams} vararg={p.is_vararg} stack={p.maxstacksize} ==="
+        )
         if p.constants:
             out.append("constants:")
             for ki, c in enumerate(p.constants):
