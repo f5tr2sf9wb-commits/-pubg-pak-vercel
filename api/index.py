@@ -61,6 +61,8 @@ def api_list():
             if dp_s == '.':
                 dp_s = ''
             for name, e in fl.items():
+                if e is None:
+                    continue
                 full = (dp_s + '/' + name) if dp_s else name
                 files.append({
                     'path': full,
@@ -92,9 +94,11 @@ def api_extract():
                 if dp_s == '.':
                     dp_s = ''
                 for name, e in fl.items():
+                    if e is None:
+                        continue
                     full = (dp_s + '/' + name) if dp_s else name
                     try:
-                        plain = extract_entry(pak, e, PurePath(full))
+                        plain = extract_entry(pak, e, PurePath(name))
                         zf.writestr(full, plain)
                     except Exception as ex:
                         zf.writestr(full + '.error', str(ex).encode())
