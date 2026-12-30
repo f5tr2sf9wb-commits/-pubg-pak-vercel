@@ -238,7 +238,8 @@ def api_lua_decompile():
     data = f.read()
     if not is_bytecode(data):
         return jsonify({'source': data.decode('utf-8', errors='replace'),
-                        'was_bytecode': False})
+                        'was_bytecode': False,
+                        'strings': sorted(set(lua53.raw_strings(data)))})
     try:
         dis = decompile(data)
         ch = lua53.parse(data)
@@ -246,15 +247,19 @@ def api_lua_decompile():
         strings = []
         for p in protos:
             strings.extend(lua53.proto_strings(p))
-        strings = sorted(set(strings))
+        return jsonify({
+            'source': dis,
+            'was_bytecode': True,
+            'proto_count': len(protos),
+            'strings': sorted(set(strings)),
+        })
     except Exception as e:
-        return jsonify(error=str(e)), 400
-    return jsonify({
-        'source': dis,
-        'was_bytecode': True,
-        'proto_count': len(protos),
-        'strings': strings,
-    })
+        return jsonify({
+            'error': str(e),
+            'was_bytecode': True,
+            'strings': sorted(set(lua53.raw_strings(data))),
+            'hex_head': data[:128].hex(),
+        })
 
 
 @app.route('/api/lua/disasm', methods=['POST'])
@@ -265,7 +270,8 @@ def api_lua_disasm():
     data = f.read()
     if not is_bytecode(data):
         return jsonify({'text': data.decode('utf-8', errors='replace'),
-                        'was_bytecode': False})
+                        'was_bytecode': False,
+                        'strings': sorted(set(lua53.raw_strings(data)))})
     try:
         text = disassemble(data)
         ch = lua53.parse(data)
@@ -273,14 +279,19 @@ def api_lua_disasm():
         strings = []
         for p in protos:
             strings.extend(lua53.proto_strings(p))
+        return jsonify({
+            'text': text,
+            'was_bytecode': True,
+            'proto_count': len(protos),
+            'strings': sorted(set(strings)),
+        })
     except Exception as e:
-        return jsonify(error=str(e)), 400
-    return jsonify({
-        'text': text,
-        'was_bytecode': True,
-        'proto_count': len(protos),
-        'strings': sorted(set(strings)),
-    })
+        return jsonify({
+            'error': str(e),
+            'was_bytecode': True,
+            'strings': sorted(set(lua53.raw_strings(data))),
+            'hex_head': data[:128].hex(),
+        })
 
 
 @app.route('/api/lua/auto-strip', methods=['POST'])
