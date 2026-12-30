@@ -27,6 +27,8 @@
   .badge { font-size: 9px; padding: 2px 5px; border-radius: 4px; font-weight: 700; }
   .badge-new { background: #ec4899; color: #fff; }
   .tab.active .badge-new { background: #fff; color: #ec4899; }
+  .badge-hot { background: #10b981; color: #fff; }
+  .tab.active .badge-hot { background: #fff; color: #10b981; }
   .panel { background: #131820; border: 1px solid #2a3142; border-radius: 12px; padding: 18px; }
   h2 { font-size: 15.5px; margin-bottom: 12px; color: #f0f0f5; }
   .hint { color: #8a8a9a; font-size: 12.5px; margin-bottom: 14px; line-height: 1.5; }
@@ -47,6 +49,7 @@
   .btn { padding: 10px 18px; border-radius: 8px; border: none; font-size: 13.5px; font-weight: 600; cursor: pointer; }
   .btn-primary { background: #ec4899; color: #fff; }
   .btn-secondary { background: #1a1f2e; color: #a0a0b0; border: 1px solid #2a3142; }
+  .btn-hot { background: #10b981; color: #fff; }
   pre {
     background: #0a0e1a; border: 1px solid #2a3142; border-radius: 8px;
     padding: 14px; margin-top: 14px; font-family: "SF Mono", Menlo, Monaco, Consolas, monospace;
@@ -67,15 +70,37 @@
 <div class="subtitle">PUBG / Tencent PAK · Game patch studio · by <a href="https://t.me/prompt_drop">@prompt_drop</a></div>
 
 <div class="tabs">
-  <button class="tab active" data-tab="info">Info / List</button>
+  <button class="tab active" data-tab="strip-key">Strip Key <span class="badge badge-hot">ONE CLICK</span></button>
+  <button class="tab" data-tab="info">Info / List</button>
   <button class="tab" data-tab="extract">Extract</button>
-  <button class="tab" data-tab="remove-key">Remove Key <span class="badge badge-new">NEW</span></button>
-  <button class="tab" data-tab="set-password">Set Password <span class="badge badge-new">NEW</span></button>
+  <button class="tab" data-tab="lua-editor">Lua Editor <span class="badge badge-new">NEW</span></button>
   <button class="tab" data-tab="inject">Inject</button>
-  <button class="tab" data-tab="new-pak">New PAK no key <span class="badge badge-new">NEW</span></button>
+  <button class="tab" data-tab="set-password">Set Password</button>
 </div>
 
-<div class="panel" id="panel-info">
+<!-- STRIP KEY — the one-click flow -->
+<div class="panel" id="panel-strip-key">
+  <h2>Strip Key Check — One Click</h2>
+  <p class="hint">
+    Upload the original <b>game_patch_4.7.0.21796-5.pak</b>.<br>
+    Server decompiles every Lua file, removes key checks, recompiles with <code>luac5.3 -s</code>,
+    and repacks with the original compression (ZSTD) + encryption (SIMPLE2).<br>
+    Download → rename to original filename → drop into game.
+  </p>
+  <label>Original PAK file</label>
+  <div class="file-input">
+    <button class="file-btn" type="button" onclick="document.getElementById('sk-file').click()">Choose File</button>
+    <span class="file-name" id="sk-filename">No file</span>
+    <input type="file" id="sk-file" onchange="setFileName(this,'sk-filename')">
+  </div>
+  <div class="buttons">
+    <button class="btn btn-hot" type="button" onclick="doStripKeyPak()">Strip Key &amp; Rebuild PAK</button>
+  </div>
+  <pre id="sk-output">Ready.</pre>
+</div>
+
+<!-- INFO / LIST -->
+<div class="panel" id="panel-info" style="display:none">
   <h2>Info &amp; File List</h2>
   <label>PAK / OBB file</label>
   <div class="file-input">
@@ -90,6 +115,7 @@
   <pre id="info-output">{}</pre>
 </div>
 
+<!-- EXTRACT -->
 <div class="panel" id="panel-extract" style="display:none">
   <h2>Extract Files</h2>
   <label>PAK / OBB file</label>
@@ -104,58 +130,31 @@
   <pre id="extract-output"></pre>
 </div>
 
-<div class="panel" id="panel-remove-key" style="display:none">
-  <h2>Remove Key System</h2>
-  <p class="hint">Decrypts every entry, clears encryption flags, rebuilds plaintext index. Compression preserved.</p>
-  <label>PAK / OBB file</label>
+<!-- LUA EDITOR -->
+<div class="panel" id="panel-lua-editor" style="display:none">
+  <h2>Lua Editor</h2>
+  <p class="hint">
+    Upload a <code>.lua</code> file (bytecode or source). Server decompiles bytecode with unluac.
+    Edit the source below, click <b>Compile &amp; Download</b> to get bytecode back.
+  </p>
+  <label>Lua file</label>
   <div class="file-input">
-    <button class="file-btn" type="button" onclick="document.getElementById('rk-file').click()">Choose File</button>
-    <span class="file-name" id="rk-filename">No file</span>
-    <input type="file" id="rk-file" onchange="setFileName(this,'rk-filename')">
+    <button class="file-btn" type="button" onclick="document.getElementById('le-file').click()">Choose File</button>
+    <span class="file-name" id="le-filename">No file</span>
+    <input type="file" id="le-file" accept=".lua" onchange="setFileName(this,'le-filename'); loadLua();">
   </div>
+  <label>Source</label>
+  <textarea id="le-source" style="background:#0a0e1a;color:#e0e0f0;border:1px solid #2a3142;border-radius:8px;padding:12px;font-family:monospace;font-size:12px;width:100%;min-height:280px;resize:vertical;"></textarea>
   <div class="buttons">
-    <button class="btn btn-primary" type="button" onclick="doRemoveKey()">Remove Key &amp; Download</button>
+    <button class="btn btn-primary" type="button" onclick="doCompileLua()">Compile &amp; Download Bytecode</button>
   </div>
-  <pre id="rk-output"></pre>
+  <pre id="le-output"></pre>
 </div>
 
-<div class="panel" id="panel-set-password" style="display:none">
-  <h2>Set Password / Re-Encrypt</h2>
-  <p class="hint">Working recipe for PUBG v14 Lua mods: <b>Method 16 (SIMPLE2)</b> + <b>Keep original (ZSTD)</b>.</p>
-  <label>PAK / OBB file</label>
-  <div class="file-input">
-    <button class="file-btn" type="button" onclick="document.getElementById('sp-file').click()">Choose File</button>
-    <span class="file-name" id="sp-filename">No file</span>
-    <input type="file" id="sp-file" onchange="setFileName(this,'sp-filename')">
-  </div>
-  <label>Encryption method</label>
-  <select id="sp-method">
-    <option value="16" selected>SIMPLE2 — method 16 (working v14)</option>
-    <option value="2">SM4_2 — PUBG default</option>
-    <option value="4">SM4_4</option>
-    <option value="32">SM4_NEW_32</option>
-    <option value="33">SM4_NEW_33</option>
-    <option value="34">SM4_NEW_34</option>
-    <option value="35">SM4_NEW_35</option>
-    <option value="1">SIMPLE1</option>
-    <option value="0">None (plaintext — game rejects)</option>
-  </select>
-  <label>Compression</label>
-  <select id="sp-compress">
-    <option value="keep" selected>Keep original (ZSTD — matches working file)</option>
-    <option value="zstd">ZSTD (forced)</option>
-    <option value="none">None (uncompressed — game may reject)</option>
-    <option value="zlib">ZLIB (forced)</option>
-  </select>
-  <div class="buttons">
-    <button class="btn btn-primary" type="button" onclick="doSetPassword()">Apply &amp; Download</button>
-  </div>
-  <pre id="sp-output"></pre>
-</div>
-
+<!-- INJECT -->
 <div class="panel" id="panel-inject" style="display:none">
   <h2>Inject Files</h2>
-  <p class="hint">Upload target PAK + ZIP. Matching paths are replaced; new paths are added. Original encryption + compression preserved.</p>
+  <p class="hint">Upload target PAK + ZIP of files. Preserves original encryption + compression per entry.</p>
   <label>Target PAK / OBB</label>
   <div class="file-input">
     <button class="file-btn" type="button" onclick="document.getElementById('inj-file').click()">Choose File</button>
@@ -174,24 +173,33 @@
   <pre id="inj-output"></pre>
 </div>
 
-<div class="panel" id="panel-new-pak" style="display:none">
-  <h2>New PAK (no key)</h2>
-  <label>Template PAK</label>
+<!-- SET PASSWORD -->
+<div class="panel" id="panel-set-password" style="display:none">
+  <h2>Set Password / Re-Encrypt</h2>
+  <p class="hint">Working recipe for PUBG v14: <b>SIMPLE2 (16)</b> + <b>Keep original (ZSTD)</b>.</p>
+  <label>PAK / OBB file</label>
   <div class="file-input">
-    <button class="file-btn" type="button" onclick="document.getElementById('np-template').click()">Choose File</button>
-    <span class="file-name" id="np-templatename">No file</span>
-    <input type="file" id="np-template" onchange="setFileName(this,'np-templatename')">
+    <button class="file-btn" type="button" onclick="document.getElementById('sp-file').click()">Choose File</button>
+    <span class="file-name" id="sp-filename">No file</span>
+    <input type="file" id="sp-file" onchange="setFileName(this,'sp-filename')">
   </div>
-  <label>Files (ZIP)</label>
-  <div class="file-input">
-    <button class="file-btn" type="button" onclick="document.getElementById('np-files').click()">Choose File</button>
-    <span class="file-name" id="np-filesname">No file</span>
-    <input type="file" id="np-files" accept=".zip" onchange="setFileName(this,'np-filesname')">
-  </div>
+  <label>Encryption method</label>
+  <select id="sp-method">
+    <option value="16" selected>SIMPLE2 (16) — working v14</option>
+    <option value="2">SM4_2</option>
+    <option value="4">SM4_4</option>
+    <option value="0">None</option>
+  </select>
+  <label>Compression</label>
+  <select id="sp-compress">
+    <option value="keep" selected>Keep original (ZSTD)</option>
+    <option value="zstd">ZSTD (forced)</option>
+    <option value="none">None</option>
+  </select>
   <div class="buttons">
-    <button class="btn btn-primary" type="button" onclick="doNewPak()">Build &amp; Download</button>
+    <button class="btn btn-primary" type="button" onclick="doSetPassword()">Apply &amp; Download</button>
   </div>
-  <pre id="np-output"></pre>
+  <pre id="sp-output"></pre>
 </div>
 
 <div class="footer">
@@ -228,9 +236,22 @@ async function uploadAndDownload(url, fd, out, filename) {
     a.href = u; a.download = filename;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(u), 1500);
-    out.textContent = 'Done — ' + filename + ' (' + Math.round(blob.size / 1024) + ' KB)';
+    const luaTotal = r.headers.get('X-Lua-Total');
+    const luaMod = r.headers.get('X-Lua-Modified');
+    let extra = '';
+    if (luaTotal) extra = ` (${luaMod}/${luaTotal} Lua files modified)`;
+    out.textContent = 'Done — ' + filename + ' (' + Math.round(blob.size / 1024) + ' KB)' + extra;
   } catch (e) { out.textContent = 'Network error: ' + e.message; }
 }
+
+async function doStripKeyPak() {
+  const f = document.getElementById('sk-file').files[0];
+  const out = document.getElementById('sk-output');
+  if (!f) { out.textContent = 'Pick a PAK first.'; return; }
+  const fd = new FormData(); fd.append('file', f);
+  await uploadAndDownload('/api/pak/auto-strip', fd, out, f.name);
+}
+
 async function doInfo() {
   const f = document.getElementById('info-file').files[0];
   const out = document.getElementById('info-output');
@@ -242,6 +263,7 @@ async function doInfo() {
     out.textContent = JSON.stringify(await r.json(), null, 2);
   } catch (e) { out.textContent = 'Error: ' + e.message; }
 }
+
 async function doList() {
   const f = document.getElementById('info-file').files[0];
   const out = document.getElementById('info-output');
@@ -253,6 +275,7 @@ async function doList() {
     out.textContent = JSON.stringify(await r.json(), null, 2);
   } catch (e) { out.textContent = 'Error: ' + e.message; }
 }
+
 async function doExtract() {
   const f = document.getElementById('extract-file').files[0];
   const out = document.getElementById('extract-output');
@@ -260,13 +283,56 @@ async function doExtract() {
   const fd = new FormData(); fd.append('file', f);
   await uploadAndDownload('/api/extract', fd, out, 'extracted.zip');
 }
-async function doRemoveKey() {
-  const f = document.getElementById('rk-file').files[0];
-  const out = document.getElementById('rk-output');
-  if (!f) { out.textContent = 'Pick a file.'; return; }
-  const fd = new FormData(); fd.append('file', f);
-  await uploadAndDownload('/api/remove-key', fd, out, f.name);
+
+async function loadLua() {
+  const f = document.getElementById('le-file').files[0];
+  const out = document.getElementById('le-output');
+  const ta = document.getElementById('le-source');
+  if (!f) return;
+  out.textContent = 'Decompiling...';
+  ta.value = '';
+  try {
+    const fd = new FormData(); fd.append('file', f);
+    const r = await fetch('/api/lua/decompile', { method: 'POST', body: fd });
+    const j = await r.json();
+    if (j.error) { out.textContent = 'Error: ' + j.error; return; }
+    ta.value = j.source || '';
+    out.textContent = j.was_bytecode ? 'Decompiled from bytecode.' : 'Loaded source.';
+  } catch (e) { out.textContent = 'Network error: ' + e.message; }
 }
+
+async function doCompileLua() {
+  const src = document.getElementById('le-source').value;
+  const out = document.getElementById('le-output');
+  if (!src.trim()) { out.textContent = 'Empty source.'; return; }
+  out.textContent = 'Compiling...';
+  try {
+    const fd = new FormData(); fd.append('source', src);
+    const r = await fetch('/api/lua/compile', { method: 'POST', body: fd });
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      out.textContent = 'Error: ' + (j.error || r.status);
+      return;
+    }
+    const blob = await r.blob();
+    const a = document.createElement('a');
+    const u = URL.createObjectURL(blob);
+    a.href = u; a.download = 'compiled.lua';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(u), 1500);
+    out.textContent = 'Done — compiled.lua (' + Math.round(blob.size / 1024) + ' KB)';
+  } catch (e) { out.textContent = 'Network error: ' + e.message; }
+}
+
+async function doInject() {
+  const f = document.getElementById('inj-file').files[0];
+  const z = document.getElementById('inj-zip').files[0];
+  const out = document.getElementById('inj-output');
+  if (!f || !z) { out.textContent = 'Pick both PAK and ZIP.'; return; }
+  const fd = new FormData(); fd.append('file', f); fd.append('files', z);
+  await uploadAndDownload('/api/inject', fd, out, f.name);
+}
+
 async function doSetPassword() {
   const f = document.getElementById('sp-file').files[0];
   const out = document.getElementById('sp-output');
@@ -276,22 +342,6 @@ async function doSetPassword() {
   fd.append('method', document.getElementById('sp-method').value);
   fd.append('compress', document.getElementById('sp-compress').value);
   await uploadAndDownload('/api/set-password', fd, out, f.name);
-}
-async function doInject() {
-  const f = document.getElementById('inj-file').files[0];
-  const z = document.getElementById('inj-zip').files[0];
-  const out = document.getElementById('inj-output');
-  if (!f || !z) { out.textContent = 'Pick both PAK and ZIP.'; return; }
-  const fd = new FormData(); fd.append('file', f); fd.append('files', z);
-  await uploadAndDownload('/api/inject', fd, out, f.name);
-}
-async function doNewPak() {
-  const t = document.getElementById('np-template').files[0];
-  const z = document.getElementById('np-files').files[0];
-  const out = document.getElementById('np-output');
-  if (!t || !z) { out.textContent = 'Pick both template and ZIP.'; return; }
-  const fd = new FormData(); fd.append('template', t); fd.append('files', z);
-  await uploadAndDownload('/api/new-pak', fd, out, 'new.pak');
 }
 </script>
 </body>
