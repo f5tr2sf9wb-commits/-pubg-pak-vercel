@@ -1,4 +1,3 @@
-# lib/lua53.py
 import struct
 
 OPNAMES = [
@@ -91,12 +90,13 @@ class Chunk:
         self.version = 0x53
         self.format = 0
         self.luac_data = b'\x19\x93\r\n\x1a\n'
+        self.int_size = 4
+        self.sizet_size = 8
         self.inst_size = 4
         self.lua_int_size = 8
         self.lua_num_size = 8
         self.luac_int = 0x5678
         self.luac_num = 370.5
-        self.sizet_size = 8
         self.main = None
         self._end_pos = 0
 
@@ -180,14 +180,12 @@ class _Writer:
 
 
 def _read_string(r):
-    """Lua 5.3: string size is size_t (4 or 8 bytes); includes trailing NUL."""
+    """Lua 5.3 DumpString format: dumped size field = len(content)+1, but only
+    len(content) bytes actually follow in the stream (no stored NUL terminator)."""
     size = r.read_sizet()
     if size == 0:
         return None
-    data = r.read(size)
-    if data.endswith(b'\x00'):
-        data = data[:-1]
-    return data
+    return r.read(size - 1)
 
 
 def _write_string(w, s):
@@ -196,7 +194,6 @@ def _write_string(w, s):
         return
     w.write_sizet(len(s) + 1)
     w.raw(s)
-    w.u8(0)
 
 
 def _read_proto(r):
@@ -320,8 +317,8 @@ def _write_proto(w, p):
         _write_string(w, un)
 
 
-def _parse_with(data, sizet_size):
-    r = _Reader(data, sizet_size=sizet_size)
+def _parse_with(data):
+    r = _Reader(data)
     sig = r.read(4)
     if sig != b'\x1bLua':
         raise ValueError('not Lua bytecode')
@@ -330,9 +327,12 @@ def _parse_with(data, sizet_size):
         raise ValueError(f'unsupported Lua version {version:#x} (need 0x53)')
     fmt = r.u8()
     luac_data = r.read(6)
+    int_size = r.u8()
+    sizet_size = r.u8()
     inst_size = r.u8()
     lua_int_size = r.u8()
     lua_num_size = r.u8()
+    r.sizet_size = sizet_size
     r.lua_int_size = lua_int_size
     r.lua_num_size = lua_num_size
 
@@ -340,10 +340,11 @@ def _parse_with(data, sizet_size):
     ch.version = version
     ch.format = fmt
     ch.luac_data = luac_data
+    ch.int_size = int_size
+    ch.sizet_size = sizet_size
     ch.inst_size = inst_size
     ch.lua_int_size = lua_int_size
     ch.lua_num_size = lua_num_size
-    ch.sizet_size = sizet_size
 
     if lua_int_size == 8:
         ch.luac_int = struct.unpack('<q', r.read(8))[0]
@@ -361,17 +362,11 @@ def _parse_with(data, sizet_size):
 
 
 def parse(data: bytes) -> Chunk:
-    if len(data) < 31 or data[:4] != b'\x1bLua':
+    if len(data) < 25 or data[:4] != b'\x1bLua':
         raise ValueError('not Lua bytecode')
     if data[4] != 0x53:
         raise ValueError(f'unsupported Lua version {data[4]:#x} (need 0x53)')
-    errs = []
-    for sz in (8, 4):
-        try:
-            return _parse_with(data, sz)
-        except Exception as e:
-            errs.append(f'sizet={sz}: {e}')
-    raise ValueError(' | '.join(errs))
+    return _parse_with(data)
 
 
 def dump(ch: Chunk) -> bytes:
@@ -380,6 +375,8 @@ def dump(ch: Chunk) -> bytes:
     w.u8(ch.version)
     w.u8(ch.format)
     w.raw(ch.luac_data)
+    w.u8(ch.int_size)
+    w.u8(ch.sizet_size)
     w.u8(ch.inst_size)
     w.u8(ch.lua_int_size)
     w.u8(ch.lua_num_size)
